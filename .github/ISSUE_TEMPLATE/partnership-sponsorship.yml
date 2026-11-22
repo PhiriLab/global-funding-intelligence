@@ -12,8 +12,8 @@ body:
         email addresses, telephone numbers, private contact details, confidential
         sponsor proposals, unpublished research, or other personal information.
         We can respond through this GitHub issue without collecting contact details.
-        If you need a confidential discussion, request a private route here without
-        posting sensitive information.
+        This issue is not a confidential intake channel. Do not submit a private
+        proposal here. A private handoff is not yet available through this form.
 
         Support does not confer influence over opportunity verification, eligibility
         assessment, source-state decisions or ranking.
@@ -35,7 +35,6 @@ body:
         - Research or institutional partnership
         - Technical, data or infrastructure partnership
         - Global Majority access or capacity-building collaboration
-        - Request a private discussion channel
         - Other
     validations:
       required: true
