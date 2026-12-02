@@ -116,3 +116,42 @@ def test_quorum_failure_preserves_previous_file(tmp_path, monkeypatch):
         asyncio.run(publisher.generate_public_opportunity_file(target, min_sources=2))
 
     assert target.read_text(encoding="utf-8") == original
+
+
+def test_public_projection_keeps_only_verified_current_open_statuses():
+    from datetime import timedelta
+    good = opportunity("ukri_funding_finder", "current", "Open call")
+    fresh = build_public_feed([
+        good,
+        good.model_copy(update={"external_id": "empty", "closing_at": None}),
+        good.model_copy(update={"external_id": "expires-now", "closing_at": NOW}),
+        good.model_copy(update={"external_id": "expired", "closing_at": NOW - timedelta(days=1)}),
+        good.model_copy(update={"external_id": "upcoming", "opening_at": NOW + timedelta(days=1)}),
+        good.model_copy(update={"external_id": "unknown", "status": OpportunityStatus.unknown}),
+        good.model_copy(update={"external_id": "rolling", "status": OpportunityStatus.rolling}),
+        good.model_copy(update={"external_id": "closed", "status": OpportunityStatus.closed}),
+        good.model_copy(update={"source_id": "eu_funding_tenders", "external_id": "cached"}),
+    ], generated_at=NOW, source_health=[
+        health("eu_funding_tenders", SourceHealthState.partial).model_copy(update={"using_last_known_good": True}),
+    ])
+    result = publisher.current_open_feed(fresh)
+    assert [item.external_id for item in result.opportunities] == ["current"]
+    assert result.opportunity_count == 1
+    assert fresh.opportunity_count == 9
+    assert result.source_health == fresh.source_health
+
+
+def test_successful_refresh_with_no_current_calls_publishes_empty(tmp_path, monkeypatch):
+    old = opportunity("ukri_funding_finder", "old", "Expired").model_copy(
+        update={"closing_at": datetime(2026, 8, 1, tzinfo=timezone.utc)})
+    good_collection = build_public_feed([old], generated_at=NOW, source_health=[
+        health("ukri_funding_finder", SourceHealthState.healthy),
+        health("eu_funding_tenders", SourceHealthState.healthy),
+    ])
+    async def fake_fetch(**kwargs):
+        return good_collection, ()
+    monkeypatch.setattr(publisher, "fetch_resilient_multi_source_public_feed", fake_fetch)
+    target = tmp_path / "opportunities.json"
+    assert asyncio.run(publisher.generate_public_opportunity_file(target)) == 0
+    payload = json.loads(target.read_text())
+    assert payload["opportunity_count"] == 0 and payload["opportunities"] == []

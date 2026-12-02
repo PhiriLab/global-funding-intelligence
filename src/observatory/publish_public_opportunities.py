@@ -4,9 +4,26 @@ import argparse
 import asyncio
 from pathlib import Path
 
-from .public_opportunity_feed import PublicOpportunityFeed
+from .funding_models import OpportunityStatus
+from .public_opportunity_feed import OpportunityLifecycle, PublicOpportunityFeed
 from .resilient_multi_source import fetch_resilient_multi_source_public_feed
 from .source_resilience import reconcile_last_known_good, require_publication_quorum
+
+
+def current_open_feed(feed: PublicOpportunityFeed) -> PublicOpportunityFeed:
+    """Project the source records to calls confirmed open in the current refresh."""
+    now = feed.generated_at
+    stale_sources = {item.source_id for item in feed.source_health if item.using_last_known_good}
+    current = [
+        item for item in feed.opportunities
+        if item.source_id not in stale_sources
+        and item.status == OpportunityStatus.open
+        and item.lifecycle in {OpportunityLifecycle.open, OpportunityLifecycle.closing_soon}
+        and item.closing_at is not None and item.closing_at.tzinfo is not None
+        and item.closing_at > now
+        and (item.opening_at is None or (item.opening_at.tzinfo is not None and item.opening_at <= now))
+    ]
+    return feed.model_copy(update={"opportunities": current, "opportunity_count": len(current)})
 
 
 async def generate_public_opportunity_file(
@@ -20,8 +37,8 @@ async def generate_public_opportunity_file(
     """Fetch, reconcile, quorum-check and atomically publish the public feed.
 
     Every upstream source is collected independently. Failed sources may reuse only
-    their own bounded last-known-good records. LKG reuse is explicitly marked in
-    source health metadata and does not count toward the current-source quorum.
+    their own bounded last-known-good records during internal reconciliation. The
+    public projection excludes those records and uses only current open calls.
     """
     if min_records < 0:
         raise ValueError("min_records must be non-negative")
@@ -52,6 +69,10 @@ async def generate_public_opportunity_file(
             f"refusing to publish {feed.opportunity_count} records; "
             f"minimum safe threshold is {min_records}"
         )
+
+    # A good collection can legitimately have no open calls. Keep the minimum
+    # threshold on pre-filter records so upstream collection failure stays distinct.
+    feed = current_open_feed(feed)
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_name(f".{destination.name}.tmp")
