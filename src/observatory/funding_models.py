@@ -42,6 +42,7 @@ class Opportunity(BaseModel):
     programme: str | None = None
     primary_url: HttpUrl
     status: OpportunityStatus = OpportunityStatus.unknown
+    funder_open_confirmed: bool = False
     summary: str | None = None
     sectors: list[str] = Field(default_factory=list)
     stages: list[str] = Field(default_factory=list)
