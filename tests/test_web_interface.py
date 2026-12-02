@@ -90,7 +90,7 @@ def test_opportunity_surface_uses_versioned_feed_and_lifecycle_filters():
     assert 'id="opportunityCards"' in INDEX
     assert 'src="opportunities.js"' in INDEX
     assert "fetch('data/opportunities.json'" in OPPORTUNITIES_JS
-    for lifecycle in ("closing_soon", "open", "rolling", "upcoming", "unknown", "closed"):
+    for lifecycle in ("closing_soon", "open", "actionable"):
         assert lifecycle in INDEX
     assert ".lifecycle-badge.closing_soon" in OPPORTUNITIES_CSS
 
@@ -114,7 +114,7 @@ def test_feed_unavailable_means_retrieval_failed_not_a_render_fault():
 def test_opportunity_feed_visibly_discloses_staleness():
     assert "OPPORTUNITY_STALE_HOURS = 36" in OPPORTUNITIES_JS
     assert "Feed is stale" in OPPORTUNITIES_JS
-    assert "verify current status at each primary call before acting" in OPPORTUNITIES_JS
+    assert "current calls hidden until the feed refreshes" in OPPORTUNITIES_JS
     assert "dataset.freshness" in OPPORTUNITIES_JS
 
 

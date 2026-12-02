@@ -74,8 +74,8 @@ jobs:
                   if payload.get('schema_version') != 1:
                       raise RuntimeError('live opportunity feed schema_version is not 1')
                   opportunities = payload.get('opportunities')
-                  if not isinstance(opportunities, list) or not opportunities:
-                      raise RuntimeError('live opportunity feed has no structured records')
+                  if not isinstance(opportunities, list):
+                      raise RuntimeError('live opportunity feed is missing the opportunities array')
                   if payload.get('opportunity_count') != len(opportunities):
                       raise RuntimeError('live opportunity_count does not match opportunity list')
                   print(f'Live Pages verification passed: {base} ({len(opportunities)} opportunities)')

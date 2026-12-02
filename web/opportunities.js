@@ -55,6 +55,7 @@ const opportunityEls = {
 
 const OPPORTUNITY_STALE_HOURS = 36;
 let opportunityFeed = [];
+let opportunityFeedGeneratedAt = null;
 let matcherPanel = null;
 let matcherResults = null;
 let matcherConsortium = null;
@@ -158,12 +159,16 @@ function populateOrganisationOptions() {
   if ([...opportunityEls.organisation.options].some(option => option.value === current)) opportunityEls.organisation.value = current;
 }
 
-// A call whose verified deadline has passed is not open, whatever its label says:
-// a stale 'open' lifecycle must not be presented as an actionable grant.
-function opportunityExpired(item) {
-  if (!item.closing_at) return false;
-  const closes = new Date(item.closing_at);
-  return !Number.isNaN(closes.getTime()) && closes < new Date();
+// Recheck at render time: a published call can expire while the tab is open.
+function opportunityIsCurrentOpen(item, now = Date.now()) {
+  if (!item || item.status !== 'open' || !['open','closing_soon'].includes(item.lifecycle)) return false;
+  if (!item.closing_at || !Number.isFinite(Date.parse(item.closing_at)) || Date.parse(item.closing_at) <= now) return false;
+  return !item.opening_at || (Number.isFinite(Date.parse(item.opening_at)) && Date.parse(item.opening_at) <= now);
+}
+
+function currentOpportunityRows() {
+  if (!opportunityFeedGeneratedAt || opportunityFreshness(opportunityFeedGeneratedAt).stale) return [];
+  return opportunityFeed.filter(item => opportunityIsCurrentOpen(item));
 }
 
 function renderOpportunities() {
@@ -174,15 +179,8 @@ function renderOpportunities() {
   const organisation = opportunityEls.organisation?.value || 'all';
   const gmRoute = opportunityEls.gmRoute?.value || 'all';
   const evidence = opportunityEls.evidence?.value || 'include_unknown';
-  const rows = opportunityFeed.filter(item => {
-    // Default view shows only what can still be applied for. 'closed' and 'all' are
-    // explicit opt-ins, so closed calls stay reachable rather than being erased.
-    if (lifecycle === 'actionable') {
-      if (item.lifecycle === 'closed' || opportunityExpired(item)) return false;
-    } else if (lifecycle !== 'all') {
-      if (item.lifecycle !== lifecycle) return false;
-      if (lifecycle !== 'closed' && opportunityExpired(item)) return false;
-    }
+  const rows = currentOpportunityRows().filter(item => {
+    if (lifecycle !== 'actionable' && item.lifecycle !== lifecycle) return false;
     if (q && !`${item.title} ${item.funder} ${item.programme || ''} ${item.source_id} ${item.lifecycle} ${(item.applicant_types || []).join(' ')}`.toLowerCase().includes(q)) return false;
     if (gmRoute !== 'all' && (item.global_majority_access || 'unclear') !== gmRoute) return false;
     const itemHasEvidence = hasRouteEvidence(item);
@@ -197,15 +195,9 @@ function renderOpportunities() {
     return true;
   });
   if (opportunityEls.count) opportunityEls.count.textContent = String(rows.length);
-  if (opportunityEls.hiddenNote) {
-    const hidden = lifecycle === 'actionable'
-      ? opportunityFeed.filter(item => item.lifecycle === 'closed' || opportunityExpired(item)).length
-      : 0;
-    opportunityEls.hiddenNote.textContent = hidden
-      ? `${hidden} closed or expired ${hidden === 1 ? 'call is' : 'calls are'} hidden — switch Lifecycle to see them.`
-      : '';
-  }
-  opportunityEls.grid.innerHTML = rows.length ? rows.map(item => `<article class="opportunity-card"><div class="card-top"><span class="lifecycle-badge ${opportunityEscape(item.lifecycle)}">${opportunityEscape(opportunityLifecycleLabel(item.lifecycle))}</span><span class="badge ${opportunityEscape(item.source_state)}">${opportunityEscape(item.source_state)}</span></div><h3>${opportunityEscape(item.title)}</h3><p class="meta">${opportunityEscape(item.funder)}${item.programme ? ` • ${opportunityEscape(item.programme)}` : ''}</p><dl class="opportunity-facts"><div><dt>Deadline</dt><dd>${opportunityEscape(opportunityDate(item.closing_at))}</dd></div><div><dt>Funding</dt><dd>${opportunityEscape(opportunityAmount(item))}</dd></div><div><dt>Global Majority route</dt><dd>${opportunityEscape(item.global_majority_access || 'unclear')}</dd></div><div><dt>${country ? `Route for ${country}` : 'Applicant route'}</dt><dd>${opportunityEscape(country ? routeSummary(item,country) : (hasRouteEvidence(item) ? 'Structured route evidence available' : 'Not yet verified'))}</dd></div></dl><p class="opportunity-warning">${opportunityEscape(item.eligibility || 'Not determined — verify at source')}</p>${sourceEvidenceHtml(item)}<div class="card-bottom"><span class="meta">Checked ${opportunityEscape(opportunityDate(item.source_checked_at))}</span><a class="source-link" data-source-id="${opportunityEscape(item.source_id)}" href="${opportunityEscape(item.primary_url)}" target="_blank" rel="noreferrer">Primary call ↗</a></div></article>`).join('') : `<div class="opportunity-empty"><h3>No verified opportunities match this view</h3><p>${opportunityFeed.length ? 'Broaden a filter or switch Evidence threshold to include unverified routes. Unknown is not treated as ineligible.' : 'The opportunity feed is ready but currently contains no published structured records. The funder directory below remains fully available.'}</p></div>`;
+  if (opportunityEls.hiddenNote) opportunityEls.hiddenNote.textContent =
+    'Only currently open calls with verified future deadlines are shown.';
+  opportunityEls.grid.innerHTML = rows.length ? rows.map(item => `<article class="opportunity-card"><div class="card-top"><span class="lifecycle-badge ${opportunityEscape(item.lifecycle)}">${opportunityEscape(opportunityLifecycleLabel(item.lifecycle))}</span><span class="badge ${opportunityEscape(item.source_state)}">${opportunityEscape(item.source_state)}</span></div><h3>${opportunityEscape(item.title)}</h3><p class="meta">${opportunityEscape(item.funder)}${item.programme ? ` • ${opportunityEscape(item.programme)}` : ''}</p><dl class="opportunity-facts"><div><dt>Deadline</dt><dd>${opportunityEscape(opportunityDate(item.closing_at))}</dd></div><div><dt>Funding</dt><dd>${opportunityEscape(opportunityAmount(item))}</dd></div><div><dt>Global Majority route</dt><dd>${opportunityEscape(item.global_majority_access || 'unclear')}</dd></div><div><dt>${country ? `Route for ${country}` : 'Applicant route'}</dt><dd>${opportunityEscape(country ? routeSummary(item,country) : (hasRouteEvidence(item) ? 'Structured route evidence available' : 'Not yet verified'))}</dd></div></dl><p class="opportunity-warning">${opportunityEscape(item.eligibility || 'Not determined — verify at source')}</p>${sourceEvidenceHtml(item)}<div class="card-bottom"><span class="meta">Checked ${opportunityEscape(opportunityDate(item.source_checked_at))}</span><a class="source-link" data-source-id="${opportunityEscape(item.source_id)}" href="${opportunityEscape(item.primary_url)}" target="_blank" rel="noreferrer">Primary call ↗</a></div></article>`).join('') : `<div class="opportunity-empty"><h3>No verified opportunities match this view</h3><p>${opportunityFeed.length ? 'Broaden a filter or switch Evidence threshold to include unverified routes. Unknown is not treated as ineligible.' : 'No currently open calls could be verified in the published feed. The funder directory below remains fully available.'}</p></div>`;
   wireSourceLinkTelemetry();
 }
 
@@ -264,7 +256,10 @@ async function loadOpportunityFeed() {
   }
   // The feed was retrieved and validated: it IS available. Render each view independently so a
   // fault in one section cannot blank the feed or mislabel a retrieved feed as unavailable.
-  opportunityFeed = payload.opportunities;
+  opportunityFeedGeneratedAt = payload.generated_at;
+  const staleSources = new Set((Array.isArray(payload.source_health) ? payload.source_health : [])
+    .filter(item => item.using_last_known_good).map(item => item.source_id));
+  opportunityFeed = payload.opportunities.filter(item => opportunityIsCurrentOpen(item) && !staleSources.has(item.source_id));
   const renderStep = (label, fn) => { try { fn(); } catch (error) { console.warn(`Opportunity feed render step failed: ${label}`, error); } };
   renderStep('organisation-options', populateOrganisationOptions);
   renderStep('source-health', () => renderSourceHealth(payload.source_health));
@@ -273,8 +268,8 @@ async function loadOpportunityFeed() {
     if (opportunityEls.status) {
       opportunityEls.status.dataset.freshness = freshness.stale ? 'stale' : 'current';
       opportunityEls.status.textContent = freshness.stale
-        ? `${freshness.label} • verify current status at each primary call before acting`
-        : (opportunityFeed.length ? `${freshness.label} • ${opportunityFeed.length} structured opportunities` : `${freshness.label} • no structured opportunities published yet`);
+        ? `${freshness.label} • current calls hidden until the feed refreshes`
+        : (opportunityFeed.length ? `${freshness.label} • ${opportunityFeed.length} currently open calls` : `${freshness.label} • no currently open calls verified`);
     }
   });
   renderStep('opportunity-cards', renderOpportunities);
@@ -288,6 +283,11 @@ opportunityEls.country?.addEventListener('input', () => {
   opportunityEls.country.value = opportunityEls.country.value.replace(/[^a-z]/gi,'').slice(0,2).toUpperCase();
   renderOpportunities();
 });
+
+// Expired calls disappear without requiring a manual reload.
+if (typeof window.setInterval === 'function' && opportunityEls.grid) {
+  window.setInterval(() => { renderOpportunities(); renderProfileRanking(); }, 60000);
+}
 
 function installProfileMatcher() {
   if (!opportunityEls.sourceHealth || matcherPanel) return;
@@ -337,7 +337,7 @@ function renderProfileRanking(track = false) {
     matcherResults.innerHTML = '<p class="matcher-empty">Enter a two-letter country code and choose a specific organisation type above to generate a ranked view.</p>';
     return;
   }
-  const ranked = opportunityFeed.map(item => ({item, match:profileDecision(item,country,organisation)})).sort((a,b) => b.match.priority - a.match.priority).slice(0,8);
+  const ranked = currentOpportunityRows().map(item => ({item, match:profileDecision(item,country,organisation)})).sort((a,b) => b.match.priority - a.match.priority).slice(0,8);
   const counts = {apply:0, partner:0, verify:0, skip:0};
   ranked.forEach(row => counts[row.match.decision]++);
   matcherResults.innerHTML = ranked.length ? ranked.map(({item,match}) => `<article class="matcher-row"><div><span class="match-decision ${opportunityEscape(match.decision)}">${opportunityEscape(match.decision)}</span><strong>${opportunityEscape(item.title)}</strong><small>${opportunityEscape(item.funder)} • ${opportunityEscape(routeSummary(item,country))}</small></div><div class="matcher-row-actions"><span class="match-index">${Math.round(match.priority)} index</span><a class="source-link" data-source-id="${opportunityEscape(item.source_id)}" href="${opportunityEscape(item.primary_url)}" target="_blank" rel="noreferrer">Verify source ↗</a></div></article>`).join('') : '<p class="matcher-empty">No opportunities are available to rank.</p>';
