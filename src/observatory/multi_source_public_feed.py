@@ -19,9 +19,9 @@ from .sources.global_health_funders import (
     extract_funder_opportunity,
     grand_challenges_canada_watch_state,
 )
-from .sources.nihr_funding import discover_nihr_opportunities, fetch_nihr_opportunity
+from .sources.nihr_funding import discover_nihr_opportunities, fetch_nihr_brc_open_calls, fetch_nihr_opportunity
 from .sources.ukri_funding import discover_ukri_opportunities, fetch_ukri_opportunity
-from .sources.wellcome_funding import discover_wellcome_opportunities, fetch_wellcome_opportunity
+from .sources.wellcome_funding import discover_wellcome_opportunities, fetch_wellcome_deadlines, fetch_wellcome_opportunity, rolling_wellcome_opportunities
 
 
 @dataclass(frozen=True)
@@ -159,11 +159,53 @@ async def collect_ukri(*, limit: int = 20) -> SourceCollectionResult:
 
 
 async def collect_nihr(*, limit: int = 20) -> SourceCollectionResult:
-    return await _collect_html_source("nihr_funding", discover_nihr_opportunities, fetch_nihr_opportunity, limit=limit)
+    primary = await _collect_html_source("nihr_funding", discover_nihr_opportunities, fetch_nihr_opportunity, limit=limit)
+    if limit <= 0 or (not primary.errors and primary.accepted):
+        return primary
+    try:
+        backup = await fetch_nihr_brc_open_calls()
+    except Exception as exc:
+        return SourceCollectionResult(primary.source_id, primary.opportunities, primary.discovered,
+                                      primary.accepted, primary.errors + (f"NIHR centre calendar failed: {type(exc).__name__}",))
+    extra = tuple(to_opportunity(record).model_copy(update={
+        "provenance_note": "Current open status from the official NIHR Moorfields BRC calendar; dates checked against the linked national programme. Applicant routes remain unverified.",
+    }) for record in backup[:limit])
+    if not extra:
+        return primary
+    def is_duplicate(candidate, existing):
+        return (candidate.closing_at == existing.closing_at and any(
+            text in candidate.title.casefold() and text in existing.title.casefold()
+            for text in ("hta researcher-led", "research for patient benefit")))
+    extra = tuple(item for item in extra if not any(is_duplicate(item, other) for other in primary.opportunities))
+    combined = primary.opportunities + extra
+    return SourceCollectionResult(primary.source_id, combined, primary.discovered + len(backup), len(combined),
+                                  primary.errors + ("NIHR centre calendar covers selected programmes only.",))
 
 
 async def collect_wellcome(*, limit: int = 20) -> SourceCollectionResult:
-    return await _collect_html_source("wellcome_funding", discover_wellcome_opportunities, fetch_wellcome_opportunity, limit=limit)
+    primary = await _collect_html_source("wellcome_funding", discover_wellcome_opportunities, fetch_wellcome_opportunity, limit=limit)
+    if limit <= 0:
+        return primary
+    try:
+        rolling = rolling_wellcome_opportunities(await fetch_wellcome_deadlines())
+    except Exception as exc:
+        return SourceCollectionResult(primary.source_id, primary.opportunities, primary.discovered,
+                                      primary.accepted, primary.errors + (f"Wellcome timetable failed: {type(exc).__name__}",))
+    combined = {str(item.primary_url).rstrip("/"): item for item in primary.opportunities}
+    for record in rolling[:limit]:
+        url = record.primary_url
+        calendar = to_opportunity(record)
+        existing = combined.get(url)
+        if existing:
+            calendar = existing.model_copy(update={
+                "rolling": True, "status": OpportunityStatus.rolling, "funder_open_confirmed": True,
+                "source_checked_at": calendar.source_checked_at, "opening_at": None, "closing_at": None,
+            })
+        combined[url] = calendar.model_copy(update={
+            "provenance_note": "Official Wellcome application calendar confirms applications are accepted anytime. Eligibility is evaluated separately.",
+        })
+    return SourceCollectionResult(primary.source_id, tuple(combined.values()),
+                                  max(primary.discovered, len(combined)), len(combined), primary.errors)
 
 
 async def collect_science_for_africa(*, limit: int = 20) -> SourceCollectionResult:
