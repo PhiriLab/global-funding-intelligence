@@ -25,3 +25,39 @@ async def discover_wellcome_opportunities(limit: int = 30) -> tuple[str, ...]:
     excluded = {WELLCOME_SCHEMES_URL.rstrip("/"), WELLCOME_DEADLINES_URL.rstrip("/")}
     candidates = tuple(url for url in index.candidate_links if url.rstrip("/") not in excluded)
     return candidates[: max(0, limit)]
+
+
+def rolling_wellcome_opportunities(snapshot: FundingSnapshot) -> tuple[ExtractedFundingRecord, ...]:
+    """A timetable row only confirms rolling when its full application cell says so."""
+    from urllib.parse import urljoin, urlparse
+
+    from bs4 import BeautifulSoup
+
+    if urlparse(snapshot.final_url).hostname != "wellcome.org":
+        raise ValueError("unexpected Wellcome deadline page host")
+    soup = BeautifulSoup(snapshot.text, "html.parser")
+    found: dict[str, ExtractedFundingRecord] = {}
+    calendar_seen = False
+    for table in soup.find_all("table"):
+        headers = [cell.get_text(" ", strip=True).casefold() for cell in table.find_all("th")]
+        if headers[:3] != ["funding opportunity", "preliminary application", "full application"]:
+            continue
+        calendar_seen = True
+        for row in table.find_all("tr"):
+            cells = row.find_all("td", recursive=False)
+            if len(cells) < 3 or cells[2].get_text(" ", strip=True).casefold() != "apply anytime":
+                continue
+            link = cells[0].find("a", href=True)
+            if not link:
+                continue
+            parsed = urlparse(urljoin(snapshot.final_url, link["href"]))
+            if parsed.scheme != "https" or parsed.netloc != "wellcome.org" or not parsed.path.rstrip("/").startswith("/research-funding/schemes/"):
+                continue
+            url = parsed._replace(path=parsed.path.rstrip("/"), query="", fragment="").geturl()
+            found[url] = ExtractedFundingRecord(
+                source_id="wellcome_funding", primary_url=url, title=link.get_text(" ", strip=True),
+                funder="Wellcome", status="rolling", rolling=True, source_hash=snapshot.content_hash,
+            )
+    if not calendar_seen:
+        raise ValueError("Wellcome full-application calendar not found")
+    return tuple(found.values())

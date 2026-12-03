@@ -22,6 +22,7 @@ MAX_JSON_BYTES = 2_000_000
 class EUFundingResult:
     raw: dict[str, Any]
     records: tuple[dict[str, Any], ...]
+    warnings: tuple[str, ...] = ()
 
 
 def _flatten_search_result(item: dict[str, Any]) -> dict[str, Any]:
@@ -90,7 +91,7 @@ def normalise_eu_record(record: dict[str, Any]) -> Opportunity:
     title = str(_first(record, "title", "topicTitle", "name", "content") or identifier)
     programme = _first(record, "frameworkProgrammeDescription", "frameworkProgramme", "programme", "programmePeriod")
     status_raw = str(_first(record, "statusDescription", "status", "callStatus") or "").lower()
-    if "open" in status_raw or status_raw == "31094502":
+    if status_raw.strip() in {"open", "open for submission", "open for submissions", "31094502"}:
         status = OpportunityStatus.open
     elif "forth" in status_raw or "upcoming" in status_raw or status_raw == "31094501":
         status = OpportunityStatus.upcoming
@@ -99,7 +100,11 @@ def normalise_eu_record(record: dict[str, Any]) -> Opportunity:
     else:
         status = OpportunityStatus.unknown
     opening_at = _parse_api_date(_first(record, "openingDate", "startDate", "publicationDate"))
-    closing_at = _parse_api_date(_first(record, "deadlineDate", "deadline", "closingDate"))
+    deadlines = _first(record, "deadlineDate", "deadline", "closingDate")
+    # For multiple stages, use the earliest deadline rather than implying that
+    # a later stage is open to new applicants.
+    values = deadlines if isinstance(deadlines, list) else [deadlines]
+    closing_at = min((date for value in values if (date := _parse_api_date(value))), default=None)
     ccm2_id = _first(record, "ccm2Id", "callccm2Id", "nid")
     authoritative_url = _first(record, "url")
     provenance = "Normalised deterministically from the European Commission Funding & Tenders public Search API. Eligibility remains unverified until explicit structured rules are available."
@@ -134,13 +139,30 @@ def normalise_edctp3_records(records: tuple[dict[str, Any], ...] | list[dict[str
     return tuple(normalise_edctp3_record(record) for record in records if is_edctp3_record(record))
 
 
-async def fetch_eu_open_calls(*, timeout: float = 30.0, page_size: int = 100) -> EUFundingResult:
+async def _fetch_page(client: httpx.AsyncClient, params: dict, files: dict) -> dict[str, Any]:
+    async with client.stream("POST", EU_SEARCH_API, params=params, files=files) as response:
+        response.raise_for_status()
+        content_type = response.headers.get("content-type", "").lower()
+        if "json" not in content_type:
+            raise ValueError(f"expected JSON from EU Funding & Tenders API, got {content_type or 'unknown'}")
+        body = bytearray()
+        async for chunk in response.aiter_bytes():
+            if len(body) + len(chunk) > MAX_JSON_BYTES:
+                raise ValueError("EU Funding & Tenders API response exceeds maximum allowed size")
+            body.extend(chunk)
+    payload = json.loads(body.decode("utf-8"))
+    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+        raise ValueError("unexpected EU Funding & Tenders API response shape")
+    return payload
+
+
+async def fetch_eu_open_calls(*, timeout: float = 15.0, page_size: int = 100, max_pages: int = 24) -> EUFundingResult:
     query = {"bool": {"must": [
         {"terms": {"type": ["1", "2", "8"]}},
-        {"terms": {"status": ["31094501", "31094502"]}},
+        {"terms": {"status": ["31094502"]}},
         {"term": {"programmePeriod": "2021 - 2027"}},
     ]}}
-    size = max(1, min(page_size, 1000))
+    size = max(1, min(page_size, 50))
     params = {"apiKey": "SEDIA", "text": "***", "pageSize": str(size), "pageNumber": "1"}
     files = {
         "query": ("blob", json.dumps(query, separators=(",", ":")), "application/json"),
@@ -153,21 +175,45 @@ async def fetch_eu_open_calls(*, timeout: float = 30.0, page_size: int = 100) ->
         "Origin": "https://ec.europa.eu",
         "Referer": "https://ec.europa.eu/info/funding-tenders/opportunities/portal/",
     }
+    if not 1 <= max_pages <= 30:
+        raise ValueError("EU page limit must be between 1 and 30")
+    pages: list[dict[str, Any]] = []
+    records: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    warnings: list[str] = []
     async with httpx.AsyncClient(timeout=timeout, headers=headers, follow_redirects=False) as client:
-        async with client.stream("POST", EU_SEARCH_API, params=params, files=files) as response:
-            response.raise_for_status()
-            content_type = response.headers.get("content-type", "").lower()
-            if "json" not in content_type:
-                raise ValueError(f"expected JSON from EU Funding & Tenders API, got {content_type or 'unknown'}")
-            body = bytearray()
-            async for chunk in response.aiter_bytes():
-                if len(body) + len(chunk) > MAX_JSON_BYTES:
-                    raise ValueError("EU Funding & Tenders API response exceeds maximum allowed size")
-                body.extend(chunk)
-    try:
-        payload = json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ValueError("malformed JSON from EU Funding & Tenders API") from exc
-    if not isinstance(payload, dict):
-        raise ValueError("unexpected EU Funding & Tenders API response shape")
-    return EUFundingResult(raw=payload, records=_extract_records(payload))
+        for number in range(1, max_pages + 1):
+            try:
+                payload = await _fetch_page(client, {**params, "pageNumber": str(number)}, files)
+            except (httpx.HTTPError, ValueError) as exc:
+                if not pages:
+                    raise
+                warnings.append(f"EU search page {number} failed: {type(exc).__name__}")
+                break
+            if str(payload.get("pageNumber", number)) != str(number):
+                warnings.append("EU search pagination returned an unexpected page")
+                break
+            pages.append(payload)
+            additions = 0
+            for record in _extract_records(payload):
+                identifier = str(_first(record, "identifier", "topicIdentifier", "callIdentifier", "reference", "id") or "").upper()
+                if not _EU_IDENTIFIER.fullmatch(identifier) or identifier in seen:
+                    continue
+                seen.add(identifier)
+                records.append(record)
+                additions += 1
+            total = payload.get("totalResults")
+            size_actual = payload.get("pageSize", size)
+            if not isinstance(size_actual, int) or size_actual < 1:
+                size_actual = size
+            if isinstance(total, int):
+                if number * size_actual >= total:
+                    break
+            elif len(payload["results"]) < size_actual:
+                break
+            if additions == 0:
+                warnings.append("EU search pagination returned no new topic identifiers")
+                break
+        else:
+            warnings.append("EU search reached the configured page limit")
+    return EUFundingResult(raw=pages[0] if pages else {}, records=tuple(records), warnings=tuple(warnings))

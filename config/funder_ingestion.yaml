@@ -27,7 +27,7 @@ sources:
     automation: structured_beta
     priority: critical
     global_majority: mixed
-    notes: Horizon Europe and related opportunity metadata are normalized from the European Commission public REST API. Eligibility and consortium-country rules remain unverified until explicit structured rules are available.
+    notes: Current Commission search results are paginated and supplemented by official HaDEA status and dates for health and digital calls. Eligibility and consortium-country rules remain unverified until explicit structured rules are available.
 
   edctp3:
     name: Global Health EDCTP3 Joint Undertaking
@@ -57,7 +57,7 @@ sources:
     automation: structured_beta
     priority: critical
     global_majority: mixed
-    notes: NIHR funding-opportunity detail pages are normalized only when deterministic call fields are present. Generic programme and navigation pages are skipped rather than inferred.
+    notes: Deterministic national detail collection remains primary. When incomplete, explicitly open calls from the NIHR Moorfields research-grant calendar may supplement selected rounds with dates cross-checked against national programme listings.
 
   wellcome_funding:
     name: Wellcome Research Funding
@@ -67,7 +67,7 @@ sources:
     automation: structured_beta
     priority: critical
     global_majority: direct
-    notes: Scheme detail pages are normalized only when accessible and sufficiently structured. Access failures or generic scheme pages are skipped for that refresh; final eligibility remains on the primary source.
+    notes: Scheme detail pages are supplemented by rows in the official application timetable that explicitly permit applying anytime. Eligibility remains separate.
 
   tdr_who:
     name: WHO/TDR
