@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from datetime import timedelta
 from pathlib import Path
 
 from .funding_models import OpportunityStatus
@@ -17,10 +18,14 @@ def current_open_feed(feed: PublicOpportunityFeed) -> PublicOpportunityFeed:
     current = [
         item for item in feed.opportunities
         if item.source_id not in stale_sources
-        and item.status == OpportunityStatus.open
-        and item.lifecycle in {OpportunityLifecycle.open, OpportunityLifecycle.closing_soon}
-        and item.closing_at is not None and item.closing_at.tzinfo is not None
-        and item.closing_at > now
+        and item.status in {OpportunityStatus.open, OpportunityStatus.rolling}
+        and item.lifecycle in {OpportunityLifecycle.open, OpportunityLifecycle.closing_soon, OpportunityLifecycle.rolling}
+        and (
+            (item.closing_at is not None and item.closing_at.tzinfo is not None and item.closing_at > now)
+            or (item.closing_at is None and item.funder_open_confirmed
+                and item.source_checked_at.tzinfo is not None
+                and now - timedelta(hours=36) <= item.source_checked_at <= now)
+        )
         and (item.opening_at is None or (item.opening_at.tzinfo is not None and item.opening_at <= now))
     ]
     return feed.model_copy(update={"opportunities": current, "opportunity_count": len(current)})

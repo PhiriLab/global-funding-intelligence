@@ -135,8 +135,8 @@ def test_public_projection_keeps_only_verified_current_open_statuses():
         health("eu_funding_tenders", SourceHealthState.partial).model_copy(update={"using_last_known_good": True}),
     ])
     result = publisher.current_open_feed(fresh)
-    assert [item.external_id for item in result.opportunities] == ["current"]
-    assert result.opportunity_count == 1
+    assert [item.external_id for item in result.opportunities] == ["current", "rolling"]
+    assert result.opportunity_count == 2
     assert fresh.opportunity_count == 9
     assert result.source_health == fresh.source_health
 
@@ -155,3 +155,31 @@ def test_successful_refresh_with_no_current_calls_publishes_empty(tmp_path, monk
     assert asyncio.run(publisher.generate_public_opportunity_file(target)) == 0
     payload = json.loads(target.read_text())
     assert payload["opportunity_count"] == 0 and payload["opportunities"] == []
+
+
+def test_open_status_is_independent_of_evidence_and_undated_requires_funder_confirmation():
+    from datetime import timedelta
+    call = opportunity("ukri_funding_finder", "open-with-missing-details", "Open call")
+    confirmed = call.model_copy(update={
+        "source_id": "nihr_funding", "closing_at": None, "funder_open_confirmed": True,
+        "external_id": "open-no-deadline",
+    })
+    pending = build_public_feed([
+        call,
+        confirmed,
+        confirmed.model_copy(update={"external_id": "rolling", "status": OpportunityStatus.rolling}),
+        confirmed.model_copy(update={"external_id": "unconfirmed", "funder_open_confirmed": False}),
+        confirmed.model_copy(update={"external_id": "old-check", "source_checked_at": NOW - timedelta(hours=37)}),
+        confirmed.model_copy(update={"external_id": "late-record", "source_checked_at": NOW + timedelta(hours=1)}),
+        confirmed.model_copy(update={"external_id": "upcoming-undated", "opening_at": NOW + timedelta(days=1)}),
+        confirmed.model_copy(update={"external_id": "expired-even-if-open", "closing_at": NOW}),
+        confirmed.model_copy(update={"external_id": "closed-even-if-confirmed", "status": OpportunityStatus.closed}),
+    ], generated_at=NOW)
+    current = publisher.current_open_feed(pending)
+    assert {record.external_id for record in current.opportunities} == {
+        "open-with-missing-details", "open-no-deadline", "rolling",
+    }
+    assert len(pending.opportunities) == 9
+    for record in current.opportunities:
+        assert record.eligibility == "Not determined — verify at source"
+    assert next(record for record in current.opportunities if record.external_id == "open-no-deadline").closing_at is None

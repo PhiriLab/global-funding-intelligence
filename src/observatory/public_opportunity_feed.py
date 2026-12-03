@@ -49,6 +49,7 @@ class PublicOpportunityRecord(BaseModel):
     source_checked_at: datetime
     status: OpportunityStatus
     lifecycle: OpportunityLifecycle
+    funder_open_confirmed: bool = False
     opening_at: datetime | None = None
     closing_at: datetime | None = None
     currency: str | None = None
@@ -144,6 +145,7 @@ def to_public_opportunity(opportunity: Opportunity, *, now: datetime | None = No
         source_state=source_state,
         source_checked_at=opportunity.source_checked_at,
         status=opportunity.status,
+        funder_open_confirmed=opportunity.funder_open_confirmed,
         lifecycle=classify_lifecycle(opportunity, now=now),
         opening_at=opportunity.opening_at,
         closing_at=opportunity.closing_at,
