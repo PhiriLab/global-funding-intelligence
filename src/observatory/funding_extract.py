@@ -220,6 +220,6 @@ def extract_structured_funding(snapshot: FundingSnapshot) -> ExtractedFundingRec
 def to_opportunity(record: ExtractedFundingRecord) -> Opportunity:
     status_map = {"open": OpportunityStatus.open, "rolling": OpportunityStatus.rolling,
                   "open on a rolling basis": OpportunityStatus.rolling,
-                  "upcoming": OpportunityStatus.upcoming, "forecast": OpportunityStatus.forecast, "closed": OpportunityStatus.closed}
+                  "upcoming": OpportunityStatus.upcoming, "forecast": OpportunityStatus.forecast, "closed": OpportunityStatus.closed, "archived": OpportunityStatus.closed}
     status = status_map.get((record.status or "").strip().lower(), OpportunityStatus.unknown)
     return Opportunity(source_id=record.source_id, title=record.title, funder=record.funder or record.source_id, programme=record.programme, primary_url=record.primary_url, status=status, funder_open_confirmed=status in {OpportunityStatus.open, OpportunityStatus.rolling}, currency=record.currency, min_award=record.min_award, max_award=record.max_award, total_fund=record.total_fund, opening_at=record.opening_at, closing_at=record.closing_at, rolling=record.rolling, source_checked_at=datetime.now().astimezone(), provenance_note="Deterministic extraction from primary source; eligibility evidence retained separately and not inferred.", raw_source_hash=record.source_hash)

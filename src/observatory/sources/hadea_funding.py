@@ -64,6 +64,7 @@ def parse_hadea_call(snapshot: FundingSnapshot) -> Opportunity | None:
 async def collect_hadea_calls() -> tuple[tuple[Opportunity, ...], tuple[str, ...]]:
     urls: list[str] = []
     notes: list[str] = []
+    non_open: dict[str, Opportunity] = {}
     for page in range(4):
         try:
             snap = await fetch_primary_html(SOURCE, INDEX if page == 0 else f"{INDEX}?page={page}", timeout=12)
@@ -76,11 +77,32 @@ async def collect_hadea_calls() -> tuple[tuple[Opportunity, ...], tuple[str, ...
             for card in cards:
                 label = card.select_one(".ecl-content-block__label-item")
                 link = card.select_one("a[data-ecl-title-link][href]")
-                if not label or not link or label.get_text(" ", strip=True).casefold() != "call status: open":
+                if not label or not link or not (url := _detail_url(link["href"])):
                     continue
-                url = _detail_url(link["href"])
-                if url and url not in urls:
-                    urls.append(url)
+                status_label = label.get_text(" ", strip=True).casefold()
+                if status_label == "call status: open":
+                    if url not in urls:
+                        urls.append(url)
+                    continue
+                status = {
+                    "call status: closed": OpportunityStatus.closed,
+                    "call status: forthcoming": OpportunityStatus.upcoming,
+                    "call status: upcoming": OpportunityStatus.upcoming,
+                }.get(status_label)
+                if status:
+                    for term in card.select("dt"):
+                        if term.get_text(" ", strip=True).casefold() != "reference":
+                            continue
+                        definition = term.find_next_sibling("dd")
+                        identifier = definition.get_text(" ", strip=True).upper() if definition else ""
+                        if re.fullmatch(r"[A-Z0-9][A-Z0-9._-]{2,127}", identifier):
+                            non_open[identifier] = Opportunity(
+                                source_id=SOURCE, external_id=identifier, title=link.get_text(" ", strip=True),
+                                funder="European Commission (HaDEA)", primary_url=url, status=status,
+                                source_checked_at=datetime.now(timezone.utc), raw_source_hash=snap.content_hash,
+                                provenance_note="Official HaDEA listing overrules older bulk open status.",
+                            )
+                        break
             if not soup.select_one(".ecl-pagination__item--next a"):
                 break
         except Exception as exc:
@@ -101,4 +123,6 @@ async def collect_hadea_calls() -> tuple[tuple[Opportunity, ...], tuple[str, ...
                 notes.append(f"HaDEA detail {url.rsplit('/', 1)[-1]}: {type(exc).__name__}")
                 return None
     results = await asyncio.gather(*(detail(url) for url in urls))
-    return tuple(item for item in results if item is not None), tuple(sorted(notes))
+    by_id = {item.external_id: item for item in results if item is not None}
+    by_id.update(non_open)
+    return tuple(by_id.values()), tuple(sorted(notes))

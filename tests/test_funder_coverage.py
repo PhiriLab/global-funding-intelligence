@@ -75,13 +75,15 @@ def test_authoritative_hadea_status_overrides_duplicate_eu_bulk(monkeypatch):
         return eu.EUFundingResult({}, ({"identifier":"EU4H-TEST", "title":"old bulk title",
             "status":"31094502", "deadlineDate":deadline.isoformat()},))
 
-    async def official():
-        return (Opportunity(source_id="eu_funding_tenders", external_id="eu4h-test", title="Official title",
-                            primary_url="https://hadea.ec.europa.eu/calls-proposals/mental-health_en",
-                            funder="HaDEA", status=OpportunityStatus.closed, closing_at=deadline),), ()
+    async def official(source, url, **kwargs):
+        assert url == hadea.INDEX  # non-open official cards do not require a detail request
+        return snapshot(url, """<article class="ecl-content-item">
+            <div class="ecl-content-block__label-item">Call status: Closed</div>
+            <a data-ecl-title-link href="/calls-proposals/mental-health_en">Official title</a>
+            <dl><dt>Reference</dt><dd>eu4h-test</dd></dl></article>""", source)
 
     monkeypatch.setattr(feed_runner, "fetch_eu_open_calls", bulk)
-    monkeypatch.setattr(feed_runner, "collect_hadea_calls", official)
+    monkeypatch.setattr(hadea, "fetch_primary_html", official)
     result = asyncio.run(feed_runner.collect_eu(generated_at=now))
     assert result.discovered == 1
     assert not result.opportunities
@@ -138,3 +140,31 @@ def test_publication_timestamp_follows_live_timestamp(monkeypatch):
     monkeypatch.setattr(feed_runner, "collect_wellcome", dated)
     feed, _ = asyncio.run(feed_runner.fetch_resilient_multi_source_public_feed())
     assert current_open_feed(feed).opportunity_count == 1
+
+
+def test_wellcome_rolling_calendar_never_overrides_closed_detail(monkeypatch):
+    from observatory import multi_source_public_feed as multi
+    from observatory.funding_extract import ExtractedFundingRecord
+
+    url = "https://wellcome.org/research-funding/schemes/example"
+    closed = ExtractedFundingRecord("wellcome_funding", url, "Example", status="Closed")
+
+    async def detail(requested):
+        assert requested == url
+        return closed
+
+    async def discover(limit):
+        return (url,)
+
+    async def timetable():
+        return None
+
+    monkeypatch.setattr(multi, "fetch_wellcome_opportunity", detail)
+    monkeypatch.setattr(multi, "discover_wellcome_opportunities", discover)
+    monkeypatch.setattr(multi, "fetch_wellcome_deadlines", timetable)
+    monkeypatch.setattr(multi, "rolling_wellcome_opportunities", lambda _: (
+        ExtractedFundingRecord("wellcome_funding", url, "Example", status="Rolling", rolling=True),))
+    result = asyncio.run(multi.collect_wellcome())
+    assert result.errors
+    assert result.opportunities[0].status == OpportunityStatus.closed
+    assert not current_open_feed(build_public_feed(result.opportunities)).opportunities
