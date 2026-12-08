@@ -87,3 +87,25 @@ def test_hadea_uses_current_pagination_and_retains_closed_overrides(monkeypatch)
     assert {r.external_id: r.status for r in records} == {
         "FIRST": OpportunityStatus.open, "SECOND": OpportunityStatus.open, "OLD": OpportunityStatus.closed,
     }
+
+
+def test_mrff_calendar_uses_exact_local_close_and_leaves_eligibility_unknown():
+    from observatory.sources.nhmrc_mrff import parse_calendar, URL, SOURCE
+
+    def row(code, opened, close):
+        return f"""<tr><td><a href="/funding/find-funding/mrff-example-{code.lower()}">MRFF – test ({code})</a></td><td>{opened}</td><td>10 Feb 2027</td><td>{close}</td></tr>"""
+
+    html = "<table><tr><th>Funding scheme</th><th>Applications open</th><th>Minimum data due</th><th>Applications close</th></tr>"
+    html += row("GO8672", "21 Oct 2026", "10 Mar 2027 - 5:00pm")
+    html += row("GO0001", "08 Dec 2026", "10 Mar 2027 - 5:00pm")
+    html += row("GO0002", "21 Oct 2026", "02 Dec 2026 - 5:00pm")
+    html += row("GO0003", "21 Oct 2026", "10 Mar 2027") + "</table>"
+    records, skipped = parse_calendar(FundingSnapshot(SOURCE, URL, URL, 200, html, "fixture", ()), now=NOW.replace(hour=9))
+    assert skipped == 1
+    assert len(records) == 1
+    item = records[0]
+    assert item.external_id == "GO8672"
+    assert item.closing_at.astimezone(timezone.utc) == datetime(2027, 3, 10, 6, tzinfo=timezone.utc)
+    assert item.global_majority_access == "unclear"
+    assert "Minimum data due 2027-02-10" in item.provenance_note
+    assert current_open_feed(build_public_feed(records, generated_at=NOW)).opportunity_count == 1

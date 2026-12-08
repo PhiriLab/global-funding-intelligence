@@ -135,7 +135,7 @@ def test_publication_timestamp_follows_live_timestamp(monkeypatch):
         return SourceCollectionResult("nihr_funding", (), 0, 0)
 
     for name in ("collect_eu", "collect_ukri", "collect_nihr", "collect_science_for_africa",
-                 "collect_idrc", "collect_grand_challenges_canada_watch", "collect_fogarty"):
+                 "collect_idrc", "collect_grand_challenges_canada_watch", "collect_fogarty", "collect_nhmrc_mrff"):
         monkeypatch.setattr(feed_runner, name, empty)
     monkeypatch.setattr(feed_runner, "collect_wellcome", dated)
     feed, _ = asyncio.run(feed_runner.fetch_resilient_multi_source_public_feed())

@@ -89,6 +89,16 @@ sources:
     global_majority: direct
     notes: Innovation/development finance; application portal is authoritative for submission status and eligibility.
 
+  nhmrc_mrff:
+    name: Australia MRFF (NHMRC-administered)
+    region: australia
+    primary_url: https://www.nhmrc.gov.au/funding/calendar
+    ingestion: structured_html
+    automation: structured_beta
+    priority: high
+    global_majority: mixed
+    notes: NHMRC-administered MRFF calendar only; verify applicant routes and application stages on the official call.
+
   grand_challenges_canada:
     name: Grand Challenges Canada
     region: global_majority

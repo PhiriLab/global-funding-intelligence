@@ -12,6 +12,7 @@ from .multi_source_public_feed import (
     collect_grand_challenges_canada_watch,
     collect_idrc,
     collect_nihr,
+    collect_nhmrc_mrff,
     collect_science_for_africa,
     collect_ukri,
     collect_wellcome,
@@ -74,6 +75,7 @@ async def fetch_resilient_multi_source_public_feed(
         collect_idrc(limit=html_source_limit),
         collect_grand_challenges_canada_watch(),
         collect_fogarty(limit=html_source_limit),
+        collect_nhmrc_mrff(),
     )
     generated_at = generated_at or datetime.now(timezone.utc)
     combined: list[Opportunity] = []

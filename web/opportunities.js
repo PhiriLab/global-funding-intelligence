@@ -99,7 +99,7 @@ function opportunityFreshness(value) {
 function sourceHealthLabel(sourceId) {
   return ({
     eu_funding_tenders:'EU Funding & Tenders', ukri_funding_finder:'UKRI', nihr_funding:'NIHR',
-    wellcome_funding:'Wellcome', science_for_africa:'Science for Africa', idrc:'IDRC', fogarty:'Fogarty',
+    wellcome_funding:'Wellcome', nhmrc_mrff:'Australia MRFF (NHMRC)', science_for_africa:'Science for Africa', idrc:'IDRC', fogarty:'Fogarty',
     grand_challenges_canada:'Grand Challenges Canada', edctp3:'EDCTP3'
   })[sourceId] || sourceId.replaceAll('_', ' ');
 }

@@ -20,6 +20,7 @@ from .sources.global_health_funders import (
     extract_funder_opportunity,
     fetch_funder_index,
 )
+from .sources.nhmrc_mrff import fetch_nhmrc_mrff
 from .sources.nihr_funding import discover_nihr_opportunities, fetch_nihr_brc_open_calls, fetch_nihr_opportunity
 from .sources.ukri_funding import discover_ukri_opportunities, fetch_ukri_opportunity
 from .sources.wellcome_funding import discover_wellcome_opportunities, fetch_wellcome_deadlines, fetch_wellcome_opportunity, rolling_wellcome_opportunities
@@ -247,6 +248,18 @@ async def collect_grand_challenges_canada_watch() -> SourceCollectionResult:
         return SourceCollectionResult("grand_challenges_canada", (), 0, 0,
                                       (f"Current opportunities check failed: {type(exc).__name__}",))
     return SourceCollectionResult("grand_challenges_canada", records, len(records), len(records), notes)
+
+
+async def collect_nhmrc_mrff() -> SourceCollectionResult:
+    try:
+        rows, skipped = await fetch_nhmrc_mrff()
+    except Exception as exc:
+        return SourceCollectionResult("nhmrc_mrff", (), 0, 0,
+                                      (f"NHMRC MRFF calendar unavailable: {type(exc).__name__}",))
+    notes = ("NHMRC administers only part of the national MRFF programme.",)
+    if skipped:
+        notes += (f"NHMRC MRFF: {skipped} calendar row(s) could not be verified.",)
+    return SourceCollectionResult("nhmrc_mrff", rows, len(rows) + skipped, len(rows), notes if rows or skipped else ())
 
 
 async def collect_fogarty(*, limit: int = 20) -> SourceCollectionResult:
