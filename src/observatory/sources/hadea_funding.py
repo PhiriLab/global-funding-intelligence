@@ -12,6 +12,7 @@ from observatory.funding_adapter import FundingSnapshot, fetch_primary_html
 from observatory.funding_models import Opportunity, OpportunityStatus
 
 INDEX = "https://hadea.ec.europa.eu/calls-proposals_en"
+CURRENT_INDEX = INDEX + "?oe_call_proposals_status%5B%5D=upcoming"
 HOST = "hadea.ec.europa.eu"
 SOURCE = "eu_funding_tenders"
 
@@ -61,13 +62,18 @@ def parse_hadea_call(snapshot: FundingSnapshot) -> Opportunity | None:
     )
 
 
-async def collect_hadea_calls() -> tuple[tuple[Opportunity, ...], tuple[str, ...]]:
+async def _index_cards(index: str) -> tuple[list[str], dict[str, Opportunity], list[str]]:
     urls: list[str] = []
     notes: list[str] = []
     non_open: dict[str, Opportunity] = {}
+    next_page = index
+    visited = set()
     for page in range(4):
         try:
-            snap = await fetch_primary_html(SOURCE, INDEX if page == 0 else f"{INDEX}?page={page}", timeout=12)
+            if next_page in visited:
+                raise ValueError("repeated HaDEA index page")
+            visited.add(next_page)
+            snap = await fetch_primary_html(SOURCE, next_page, timeout=12)
             if urlparse(snap.final_url).netloc != HOST:
                 raise ValueError("unexpected HaDEA index host")
             soup = BeautifulSoup(snap.text, "html.parser")
@@ -103,14 +109,31 @@ async def collect_hadea_calls() -> tuple[tuple[Opportunity, ...], tuple[str, ...
                                 provenance_note="Official HaDEA listing overrules older bulk open status.",
                             )
                         break
-            if not soup.select_one(".ecl-pagination__item--next a"):
+            next_link = soup.select_one(".ecl-pagination__item--next a[href]")
+            if not next_link:
                 break
+            next_page = urljoin(snap.final_url, next_link["href"])
+            parsed = urlparse(next_page)
+            if parsed.scheme != "https" or parsed.netloc != HOST or parsed.path != urlparse(INDEX).path:
+                raise ValueError("invalid HaDEA pagination link")
         except Exception as exc:
             notes.append(f"HaDEA index page {page + 1}: {type(exc).__name__}")
             break
     else:
         notes.append("HaDEA reached the configured page limit")
 
+    return urls, non_open, notes
+
+
+async def collect_hadea_calls() -> tuple[tuple[Opportunity, ...], tuple[str, ...]]:
+    # Keep the general index for closed-call overrides, and use the site's
+    # current filter for coverage beyond the first pages of historical results.
+    (general, non_open, general_notes), (current, upcoming, notes) = await asyncio.gather(
+        _index_cards(INDEX), _index_cards(CURRENT_INDEX),
+    )
+    notes.extend(note for note in general_notes if note != "HaDEA reached the configured page limit")
+    non_open.update(upcoming)
+    urls = list(dict.fromkeys(current + general))
     if len(urls) > 40:
         urls = urls[:40]
         notes.append("HaDEA reached the configured detail limit")

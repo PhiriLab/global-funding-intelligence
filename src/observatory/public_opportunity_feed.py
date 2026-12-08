@@ -89,7 +89,7 @@ def classify_lifecycle(opportunity: Opportunity, *, now: datetime | None = None,
         return OpportunityLifecycle.rolling
     if opportunity.status == OpportunityStatus.closed:
         return OpportunityLifecycle.closed
-    if opportunity.closing_at is not None and opportunity.closing_at < now:
+    if opportunity.closing_at is not None and opportunity.closing_at <= now:
         return OpportunityLifecycle.closed
     if opportunity.opening_at is not None and opportunity.opening_at > now:
         return OpportunityLifecycle.upcoming

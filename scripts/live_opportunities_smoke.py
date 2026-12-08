@@ -31,7 +31,7 @@ def main() -> None:
         page.on("pageerror", lambda exc: page_errors.append(str(exc)))
         page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
 
-        response = page.goto(base, wait_until="domcontentloaded", timeout=30_000)
+        response = page.goto(base + "?gfi_telemetry=off", wait_until="domcontentloaded", timeout=30_000)
         if response is None or not response.ok:
             fail(f"live page failed to load: {getattr(response, 'status', None)}")
 

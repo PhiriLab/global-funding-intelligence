@@ -27,7 +27,17 @@
     }
   }
 
-  const session = sessionId();
+  // Manual and cloud-browser checks use ?gfi_telemetry=off. This tab stays
+  // opted out during navigation even if the query is no longer present.
+  const optedOut = (() => {
+    const requested = new URLSearchParams(location.search).get('gfi_telemetry') === 'off';
+    try {
+      if (requested) sessionStorage.setItem('gfi_telemetry_off', '1');
+      return sessionStorage.getItem('gfi_telemetry_off') === '1' || requested;
+    } catch (_) { return requested; }
+  })();
+
+  const session = optedOut ? null : sessionId();
 
   function trafficClass() {
     if (navigator.webdriver) return 'automated';
@@ -117,6 +127,7 @@
 
   window.fetch = async function(input, init = {}) {
     if (!telemetryRequest(input, init)) return nativeFetch(input, init);
+    if (optedOut) return new Response(null, {status: 204});
     let body;
     try { body = typeof init.body === 'string' ? JSON.parse(init.body) : init.body; }
     catch (_) { return nativeFetch(input, init); }
