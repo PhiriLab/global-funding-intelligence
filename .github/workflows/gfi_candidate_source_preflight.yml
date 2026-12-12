@@ -23,6 +23,33 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -r requirements.txt
+      - name: Probe NHMRC official status and deadline access
+        env:
+          PYTHONPATH: src
+        run: |
+          python - <<'PY'
+          import asyncio
+          from bs4 import BeautifulSoup
+          from observatory.funding_adapter import fetch_primary_html
+
+          async def check(name, url):
+              try:
+                  page = await fetch_primary_html("nhmrc_mrff", url, timeout=12)
+                  soup = BeautifulSoup(page.text, "html.parser")
+                  text = soup.get_text(" ", strip=True)
+                  evidence = "GO8734" in text and ("Open" in text if name == "finder" else "Applications close" in text)
+                  print(name, "HTTP", page.status_code, "grant evidence:", evidence)
+              except Exception as exc:
+                  print(name, type(exc).__name__, str(exc).partition(chr(10))[0][:200])
+
+          async def main():
+              await asyncio.gather(
+                  check("finder", "https://www.nhmrc.gov.au/funding/find-funding"),
+                  check("calendar", "https://www.nhmrc.gov.au/funding/calendar"),
+              )
+
+          asyncio.run(main())
+          PY
       - name: Build a private candidate and verify source coverage
         env:
           PYTHONPATH: src
