@@ -1,7 +1,10 @@
 """NHMRC-administered subset of Australia's Medical Research Future Fund."""
 from __future__ import annotations
 
+import asyncio
 import re
+
+import httpx
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urljoin, urlparse
 from zoneinfo import ZoneInfo
@@ -76,5 +79,9 @@ def parse_calendar(snapshot: FundingSnapshot, *, now: datetime) -> tuple[tuple[O
 
 
 async def fetch_nhmrc_mrff() -> tuple[tuple[Opportunity, ...], int]:
-    snapshot = await fetch_primary_html(SOURCE, URL, timeout=15)
+    try:
+        snapshot = await fetch_primary_html(SOURCE, URL, timeout=15)
+    except (httpx.TimeoutException, httpx.ConnectError):
+        await asyncio.sleep(1)
+        snapshot = await fetch_primary_html(SOURCE, URL, timeout=15)
     return parse_calendar(snapshot, now=datetime.now(timezone.utc))

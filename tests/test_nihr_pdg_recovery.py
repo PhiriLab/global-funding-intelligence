@@ -62,3 +62,22 @@ def test_canonical_round_survives_discovery_failure_and_is_not_duplicated(monkey
     assert visited == [URL]
     assert len(result.opportunities) == 1
     assert bool(result.errors) == index_fails
+
+
+def test_backup_notice_requires_the_exact_round_open_statement_and_link():
+    html = f"""<h1>NIHR Programme Development Grants (October 2026)</h1>
+    <div class="besclwp-post-content">
+    <p>The October 2026 round is open now.</p>
+    <ul><li>21 October 2026, 1pm: opens</li><li>16 December 2026, 1pm: closes</li></ul>
+    <a href="{URL}">Read the full details and apply</a></div>"""
+    backing = nihr.NIHR_PDG_BACKUP_URL
+
+    def record(body):
+        return nihr._extract_pdg_backup(FundingSnapshot("nihr_funding", backing, backing, 200, body, "fixture", ()))
+
+    assert record(html).primary_url == URL
+    assert nihr.PDG_BACKUP_PROVENANCE in record(html).extraction_warnings
+    with pytest.raises(ValueError):
+        record(html.replace("is open now.", "has closed."))
+    with pytest.raises(ValueError):
+        record(html.replace(URL, "https://www.nihr.ac.uk/funding-programmes/programme-development-grants"))

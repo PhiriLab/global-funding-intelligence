@@ -21,7 +21,7 @@ from .sources.global_health_funders import (
     fetch_funder_index,
 )
 from .sources.nhmrc_mrff import fetch_nhmrc_mrff
-from .sources.nihr_funding import NIHR_PDG_OCTOBER_2026, discover_nihr_opportunities, fetch_nihr_brc_open_calls, fetch_nihr_opportunity, is_pdg_october_2026
+from .sources.nihr_funding import NIHR_PDG_OCTOBER_2026, PDG_BACKUP_PROVENANCE, discover_nihr_opportunities, fetch_nihr_brc_open_calls, fetch_nihr_opportunity, is_pdg_october_2026
 from .sources.ukri_funding import discover_ukri_opportunities, fetch_ukri_opportunity
 from .sources.wellcome_funding import discover_wellcome_opportunities, fetch_wellcome_deadlines, fetch_wellcome_opportunity, rolling_wellcome_opportunities
 
@@ -142,6 +142,8 @@ async def _collect_html_source(
         if not _publishable_record(result, retain_closed=retain_closed):
             continue
         opportunity = to_opportunity(result)
+        if PDG_BACKUP_PROVENANCE in result.extraction_warnings:
+            opportunity = opportunity.model_copy(update={"provenance_note": PDG_BACKUP_PROVENANCE})
         opportunity = _attach_eligibility_evidence(result, opportunity)
         opportunity = _attach_structured_eligibility(result, opportunity)
         if not retain_closed and opportunity.status == OpportunityStatus.closed:

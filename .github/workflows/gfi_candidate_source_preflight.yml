@@ -51,7 +51,7 @@ jobs:
                   failures.append("verified open MRFF rounds not restored")
               if states.get("grand_challenges_canada") not in {"healthy", "empty"}:
                   failures.append("GCC current status unverified")
-              call = next((r for r in rows if "EU4H-2027-SANTE-01-PJ-06" in r["primary_url"]), None)
+              call = next((r for r in rows if r.get("external_id", "").upper() == "EU4H-2027-SANTE-01-PJ-06"), None)
               print("HaDEA checked deadline:", (call.get("closing_at"), call.get("closing_date_only")) if call else "missing")
               if not call or not (call.get("closing_at") == "2027-02-24T11:00:00Z" or
                       (not call.get("closing_at") and call.get("closing_date_only") == "2027-02-24")):
@@ -63,7 +63,9 @@ jobs:
 
               async def probe(label, action):
                   try:
-                      await action
+                      result = await action
+                      if isinstance(result, tuple):
+                          print(label, "records", len(result[0]), "skipped", result[1])
                   except Exception as exc:
                       print(label, type(exc).__name__, str(exc).splitlines()[0][:250])
 

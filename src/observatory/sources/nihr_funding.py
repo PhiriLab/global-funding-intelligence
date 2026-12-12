@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import timezone
+from datetime import datetime, timezone
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
+
+import httpx
 
 from observatory.funding_adapter import FundingSnapshot, fetch_primary_html
 from observatory.funding_extract import ExtractedFundingRecord, extract_structured_funding, _parse_date, _value_after_label, visible_lines
@@ -13,6 +15,45 @@ NIHR_PDG_OCTOBER_2026 = (
     "https://www.nihr.ac.uk/funding/programme-development-grants-october-2026/"
     "2026522-2026521-2026520-2026519"
 )
+
+
+NIHR_PDG_BACKUP_URL = (
+    "https://www.dementiaresearcher.nihr.ac.uk/funding/"
+    "nihr-programme-development-grants-october-2026/"
+)
+PDG_BACKUP_PROVENANCE = (
+    "Current round and exact deadline from NIHR Dementia Researcher’s dated notice; "
+    "the primary NIHR call detail was unavailable to the collector. Eligibility not inferred."
+)
+
+
+def _extract_pdg_backup(snapshot: FundingSnapshot) -> ExtractedFundingRecord:
+    from bs4 import BeautifulSoup
+
+    if snapshot.final_url.rstrip("/") != NIHR_PDG_BACKUP_URL.rstrip("/"):
+        raise ValueError("unexpected NIHR PDG supporting notice")
+    soup = BeautifulSoup(snapshot.text, "html.parser")
+    title = soup.select_one("h1")
+    body = soup.select_one(".besclwp-post-content")
+    if title is None or title.get_text(" ", strip=True) != "NIHR Programme Development Grants (October 2026)" or body is None:
+        raise ValueError("unexpected NIHR PDG supporting notice structure")
+    link = body.find("a", href=NIHR_PDG_OCTOBER_2026)
+    full = body.get_text(" ", strip=True)
+    if (not link or "The October 2026 round is open now" not in full
+            or any(phrase in full.casefold() for phrase in (
+                "applications are closed", "round has closed", "applications have closed", "round was withdrawn"))):
+        raise ValueError("supporting notice does not confirm the exact NIHR round is open")
+    items = {li.get_text(" ", strip=True) for li in body.find_all("li")}
+    if not {"21 October 2026, 1pm: opens", "16 December 2026, 1pm: closes"} <= items:
+        raise ValueError("supporting notice changed its October round dates")
+    return ExtractedFundingRecord(
+        source_id="nihr_funding", primary_url=NIHR_PDG_OCTOBER_2026,
+        title="Programme Development Grants - October 2026",
+        funder="National Institute for Health and Care Research", status="open",
+        opening_at=datetime(2026, 10, 21, 12, tzinfo=timezone.utc),
+        closing_at=datetime(2026, 12, 16, 13, tzinfo=timezone.utc),
+        extraction_warnings=(PDG_BACKUP_PROVENANCE,), source_hash=snapshot.content_hash,
+    )
 
 
 def is_pdg_october_2026(url: str) -> bool:
@@ -77,11 +118,20 @@ async def fetch_nihr_funding() -> FundingSnapshot:
 async def fetch_nihr_opportunity(url: str) -> ExtractedFundingRecord:
     if not _is_nihr_opportunity_url(url):
         raise ValueError("NIHR detail URL is not a canonical funding opportunity page")
-    snapshot = await fetch_primary_html(
-        "nihr_funding",
-        url,
-        keywords=("fund", "call", "programme", "award", "global-health"),
-    )
+    try:
+        snapshot = await fetch_primary_html(
+            "nihr_funding", url, keywords=("fund", "call", "programme", "award", "global-health"),
+        )
+    except httpx.HTTPError as exc:
+        inaccessible = isinstance(exc, httpx.TransportError) or (
+            isinstance(exc, httpx.HTTPStatusError) and
+            (exc.response.status_code == 403 or exc.response.status_code >= 500)
+        )
+        if not is_pdg_october_2026(url) or not inaccessible:
+            raise
+        if not datetime(2026, 10, 21, 12, tzinfo=timezone.utc) <= datetime.now(timezone.utc) < datetime(2026, 12, 16, 13, tzinfo=timezone.utc):
+            raise
+        return _extract_pdg_backup(await fetch_primary_html("nihr_funding", NIHR_PDG_BACKUP_URL))
     if is_pdg_october_2026(url):
         return _extract_pdg_october_2026(snapshot)
     return extract_structured_funding(snapshot)
