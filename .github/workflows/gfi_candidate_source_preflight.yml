@@ -1,0 +1,54 @@
+name: GFI candidate source preflight
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/observatory/**'
+      - 'config/funder_ingestion.yaml'
+      - '.github/workflows/gfi_candidate_source_preflight.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  validate-current-feed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Build a private candidate and verify source coverage
+        env:
+          PYTHONPATH: src
+        run: |
+          python -m observatory.publish_public_opportunities --output "$RUNNER_TEMP/gfi-preflight.json" --min-records 1 --min-sources 2
+          python - <<'PY'
+          import collections
+          import datetime
+          import json
+          import os
+          from pathlib import Path
+
+          feed = json.loads((Path(os.environ["RUNNER_TEMP"]) / "gfi-preflight.json").read_text())
+          now = datetime.datetime.fromisoformat(feed["generated_at"])
+          rows = feed["opportunities"]
+          by_source = collections.Counter(r["source_id"] for r in rows)
+          states = {s["source_id"]: s["health"] for s in feed["source_health"]}
+          print("Candidate current calls by source:", dict(by_source))
+          print("Candidate source states:", states)
+          check_window = datetime.datetime(2026, 12, 16, 13, tzinfo=datetime.timezone.utc)
+          if now < check_window:
+              assert any("programme-development-grants-october-2026" in r["primary_url"] for r in rows), "current October NIHR PDG round not restored"
+              assert by_source["nhmrc_mrff"] > 0, "verified open MRFF rounds not restored"
+              assert states.get("grand_challenges_canada") in {"healthy", "empty"}, "GCC current status unverified"
+              call = next((r for r in rows if "EU4H-2027-SANTE-01-PJ-06" in r["primary_url"]), None)
+              assert call, "HaDEA AI in primary care call missing"
+              assert (call.get("closing_at") == "2027-02-24T11:00:00Z" or
+                      (not call.get("closing_at") and call.get("closing_date_only") == "2027-02-24")), "incorrect HaDEA deadline"
+          PY
