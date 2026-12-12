@@ -159,12 +159,39 @@ function populateOrganisationOptions() {
   if ([...opportunityEls.organisation.options].some(option => option.value === current)) opportunityEls.organisation.value = current;
 }
 
+// Date-only EU values are calendar dates in Brussels, not UTC deadlines.
+function opportunityBrusselsDay(ms) {
+  const parts = new Intl.DateTimeFormat('en-GB', {timeZone:'Europe/Brussels', year:'numeric', month:'2-digit', day:'2-digit'})
+    .formatToParts(new Date(ms));
+  const values = Object.fromEntries(parts.map(({type,value}) => [type,value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function opportunityDeadline(item) {
+  if (item.closing_at) return opportunityDate(item.closing_at);
+  if (item.closing_date_only) {
+    const time = Date.parse(item.closing_date_only + 'T00:00:00Z');
+    if (Number.isFinite(time)) {
+      const label = new Intl.DateTimeFormat(undefined, {timeZone:'UTC', day:'numeric', month:'short', year:'numeric'}).format(time);
+      return `${label} · time not verified, check with funder`;
+    }
+  }
+  return item.status === 'rolling' ? 'Apply anytime' : 'Not verified · check with funder';
+}
+
 // Recheck at render time: a published call can expire while the tab is open.
 function opportunityIsCurrentOpen(item, now = Date.now()) {
   if (!item || !['open','rolling'].includes(item.status) || !['open','closing_soon','rolling'].includes(item.lifecycle)) return false;
   if (item.opening_at && (!Number.isFinite(Date.parse(item.opening_at)) || Date.parse(item.opening_at) > now)) return false;
   if (item.closing_at) return Number.isFinite(Date.parse(item.closing_at)) && Date.parse(item.closing_at) > now;
   const checked = Date.parse(item.source_checked_at);
+  if (item.closing_date_only) {
+    const day = opportunityBrusselsDay(now);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(item.closing_date_only) ||
+        !Number.isFinite(Date.parse(item.closing_date_only + 'T00:00:00Z')) ||
+        item.closing_date_only < day ||
+        (item.closing_date_only === day && (!Number.isFinite(checked) || opportunityBrusselsDay(checked) !== day))) return false;
+  }
   return item.funder_open_confirmed === true && Number.isFinite(checked) &&
     checked <= now && (now - checked) <= OPPORTUNITY_STALE_HOURS * 3600000;
 }
@@ -200,7 +227,7 @@ function renderOpportunities() {
   if (opportunityEls.count) opportunityEls.count.textContent = String(rows.length);
   if (opportunityEls.hiddenNote) opportunityEls.hiddenNote.textContent =
     'Only currently open calls are shown. Eligibility and deadline evidence are separate.';
-  opportunityEls.grid.innerHTML = rows.length ? rows.map(item => `<article class="opportunity-card"><div class="card-top"><span class="lifecycle-badge ${opportunityEscape(item.lifecycle)}">${opportunityEscape(opportunityLifecycleLabel(item.lifecycle))}</span><span class="badge ${opportunityEscape(item.source_state)}">${opportunityEscape(item.source_state)}</span></div><h3>${opportunityEscape(item.title)}</h3><p class="meta">${opportunityEscape(item.funder)}${item.programme ? ` • ${opportunityEscape(item.programme)}` : ''}</p><dl class="opportunity-facts"><div><dt>Deadline</dt><dd>${opportunityEscape(item.closing_at ? opportunityDate(item.closing_at) : item.status === 'rolling' ? 'Apply anytime' : 'Not verified · check with funder')}</dd></div><div><dt>Funding</dt><dd>${opportunityEscape(opportunityAmount(item))}</dd></div><div><dt>Global Majority route</dt><dd>${opportunityEscape(item.global_majority_access || 'unclear')}</dd></div><div><dt>${country ? `Route for ${country}` : 'Applicant route'}</dt><dd>${opportunityEscape(country ? routeSummary(item,country) : (hasRouteEvidence(item) ? 'Structured route evidence available' : 'Not yet verified'))}</dd></div></dl><p class="opportunity-warning">${opportunityEscape(item.eligibility || 'Not determined — verify at source')}</p>${sourceEvidenceHtml(item)}<div class="card-bottom"><span class="meta">Checked ${opportunityEscape(opportunityDate(item.source_checked_at))}</span><a class="source-link" data-source-id="${opportunityEscape(item.source_id)}" href="${opportunityEscape(item.primary_url)}" target="_blank" rel="noreferrer">Primary call ↗</a></div></article>`).join('') : `<div class="opportunity-empty"><h3>No currently open opportunities match this view</h3><p>${opportunityFeed.length ? 'Broaden a filter or switch Evidence threshold to include unverified routes. Unknown is not treated as ineligible.' : 'No currently open calls could be verified in the published feed. The funder directory below remains fully available.'}</p></div>`;
+  opportunityEls.grid.innerHTML = rows.length ? rows.map(item => `<article class="opportunity-card"><div class="card-top"><span class="lifecycle-badge ${opportunityEscape(item.lifecycle)}">${opportunityEscape(opportunityLifecycleLabel(item.lifecycle))}</span><span class="badge ${opportunityEscape(item.source_state)}">${opportunityEscape(item.source_state)}</span></div><h3>${opportunityEscape(item.title)}</h3><p class="meta">${opportunityEscape(item.funder)}${item.programme ? ` • ${opportunityEscape(item.programme)}` : ''}</p><dl class="opportunity-facts"><div><dt>Deadline</dt><dd>${opportunityEscape(opportunityDeadline(item))}</dd></div><div><dt>Funding</dt><dd>${opportunityEscape(opportunityAmount(item))}</dd></div><div><dt>Global Majority route</dt><dd>${opportunityEscape(item.global_majority_access || 'unclear')}</dd></div><div><dt>${country ? `Route for ${country}` : 'Applicant route'}</dt><dd>${opportunityEscape(country ? routeSummary(item,country) : (hasRouteEvidence(item) ? 'Structured route evidence available' : 'Not yet verified'))}</dd></div></dl><p class="opportunity-warning">${opportunityEscape(item.eligibility || 'Not determined — verify at source')}</p>${sourceEvidenceHtml(item)}<div class="card-bottom"><span class="meta">Checked ${opportunityEscape(opportunityDate(item.source_checked_at))}</span><a class="source-link" data-source-id="${opportunityEscape(item.source_id)}" href="${opportunityEscape(item.primary_url)}" target="_blank" rel="noreferrer">Primary call ↗</a></div></article>`).join('') : `<div class="opportunity-empty"><h3>No currently open opportunities match this view</h3><p>${opportunityFeed.length ? 'Broaden a filter or switch Evidence threshold to include unverified routes. Unknown is not treated as ineligible.' : 'No currently open calls could be verified in the published feed. The funder directory below remains fully available.'}</p></div>`;
   wireSourceLinkTelemetry();
 }
 
@@ -215,7 +242,7 @@ function gfiSafeProperties(properties) {
 }
 
 function gfiTrack(event, properties = {}) {
-  if (!GFI_ALLOWED_EVENTS.has(event) || navigator.doNotTrack === '1') return;
+  if (window.gfiUsageTelemetryReady !== true || !GFI_ALLOWED_EVENTS.has(event) || navigator.doNotTrack === '1') return;
   const body = {
     event_name: event,
     page: 'global-funding-intelligence',

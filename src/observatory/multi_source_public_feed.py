@@ -21,7 +21,7 @@ from .sources.global_health_funders import (
     fetch_funder_index,
 )
 from .sources.nhmrc_mrff import fetch_nhmrc_mrff
-from .sources.nihr_funding import discover_nihr_opportunities, fetch_nihr_brc_open_calls, fetch_nihr_opportunity
+from .sources.nihr_funding import NIHR_PDG_OCTOBER_2026, discover_nihr_opportunities, fetch_nihr_brc_open_calls, fetch_nihr_opportunity, is_pdg_october_2026
 from .sources.ukri_funding import discover_ukri_opportunities, fetch_ukri_opportunity
 from .sources.wellcome_funding import discover_wellcome_opportunities, fetch_wellcome_deadlines, fetch_wellcome_opportunity, rolling_wellcome_opportunities
 
@@ -163,7 +163,19 @@ async def collect_ukri(*, limit: int = 20) -> SourceCollectionResult:
 
 async def collect_nihr(*, limit: int = 20) -> SourceCollectionResult:
     primary = await _collect_html_source("nihr_funding", discover_nihr_opportunities, fetch_nihr_opportunity, limit=limit)
-    if limit <= 0 or (not primary.errors and primary.accepted):
+    if limit <= 0:
+        return primary
+    needs_calendar = bool(primary.errors or not primary.accepted)
+    if not any(is_pdg_october_2026(str(item.primary_url)) for item in primary.opportunities):
+        async def pinned_round(_limit: int) -> tuple[str, ...]:
+            return (NIHR_PDG_OCTOBER_2026,)
+        pdg = await _collect_html_source("nihr_funding", pinned_round, fetch_nihr_opportunity, limit=1)
+        primary = SourceCollectionResult(
+            primary.source_id, primary.opportunities + pdg.opportunities,
+            primary.discovered + pdg.discovered, primary.accepted + pdg.accepted,
+            primary.errors + pdg.errors,
+        )
+    if not needs_calendar:
         return primary
     try:
         backup = await fetch_nihr_brc_open_calls()

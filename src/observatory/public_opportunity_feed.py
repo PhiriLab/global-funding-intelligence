@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from enum import Enum
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field, HttpUrl
 
@@ -52,6 +53,7 @@ class PublicOpportunityRecord(BaseModel):
     funder_open_confirmed: bool = False
     opening_at: datetime | None = None
     closing_at: datetime | None = None
+    closing_date_only: date | None = None
     currency: str | None = None
     min_award: float | None = None
     max_award: float | None = None
@@ -81,6 +83,23 @@ class PublicOpportunityFeed(BaseModel):
     source_health: list[PublicSourceHealth] = Field(default_factory=list)
 
 
+_BRUSSELS = ZoneInfo("Europe/Brussels")
+
+
+def date_only_deadline_is_current(opportunity: Opportunity, now: datetime) -> bool:
+    closing_day = opportunity.closing_date_only
+    if closing_day is None or not opportunity.funder_open_confirmed:
+        return False
+    local_day = now.astimezone(_BRUSSELS).date()
+    # On an uncertain closing day require same-day affirmative source status.
+    # The date is a visibility guard, never a fabricated submission cutoff.
+    checked = opportunity.source_checked_at
+    return closing_day > local_day or (
+        closing_day == local_day
+        and checked.astimezone(_BRUSSELS).date() == local_day
+    )
+
+
 def classify_lifecycle(opportunity: Opportunity, *, now: datetime | None = None, closing_soon_days: int = 30) -> OpportunityLifecycle:
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
@@ -91,11 +110,18 @@ def classify_lifecycle(opportunity: Opportunity, *, now: datetime | None = None,
         return OpportunityLifecycle.closed
     if opportunity.closing_at is not None and opportunity.closing_at <= now:
         return OpportunityLifecycle.closed
+    if opportunity.closing_date_only is not None and opportunity.closing_date_only < now.astimezone(_BRUSSELS).date():
+        return OpportunityLifecycle.closed
     if opportunity.opening_at is not None and opportunity.opening_at > now:
         return OpportunityLifecycle.upcoming
     if opportunity.status in {OpportunityStatus.upcoming, OpportunityStatus.forecast}:
         return OpportunityLifecycle.upcoming
     if opportunity.status == OpportunityStatus.open:
+        if opportunity.closing_date_only is not None:
+            if not date_only_deadline_is_current(opportunity, now):
+                return OpportunityLifecycle.unknown
+            remaining_days = (opportunity.closing_date_only - now.astimezone(_BRUSSELS).date()).days
+            return OpportunityLifecycle.closing_soon if remaining_days < closing_soon_days else OpportunityLifecycle.open
         if opportunity.closing_at is not None:
             remaining = opportunity.closing_at - now
             if remaining.total_seconds() >= 0 and remaining.days < closing_soon_days:
@@ -129,7 +155,9 @@ def to_public_opportunity(opportunity: Opportunity, *, now: datetime | None = No
             "only trusted structured sources may publish opportunity-level fields"
         )
     warnings: list[str] = []
-    if opportunity.closing_at is None and not opportunity.rolling:
+    if opportunity.closing_date_only is not None:
+        warnings.append("Closing date is published, but the exact cutoff time is not verified; check with the funder.")
+    elif opportunity.closing_at is None and not opportunity.rolling:
         warnings.append("No verified closing date in structured source data")
     if opportunity.global_majority_access == "unclear":
         warnings.append("Global Majority participation route is not yet deterministically verified")
@@ -149,6 +177,7 @@ def to_public_opportunity(opportunity: Opportunity, *, now: datetime | None = No
         lifecycle=classify_lifecycle(opportunity, now=now),
         opening_at=opportunity.opening_at,
         closing_at=opportunity.closing_at,
+        closing_date_only=opportunity.closing_date_only,
         currency=opportunity.currency,
         min_award=opportunity.min_award,
         max_award=opportunity.max_award,
@@ -203,7 +232,8 @@ def build_public_feed(
         deduped.values(),
         key=lambda item: (
             lifecycle_rank[item.lifecycle],
-            item.closing_at or sentinel,
+            item.closing_at or (datetime.combine(item.closing_date_only, datetime.max.time(), _BRUSSELS)
+                                if item.closing_date_only else sentinel),
             item.funder.casefold(),
             item.title.casefold(),
             item.source_id,

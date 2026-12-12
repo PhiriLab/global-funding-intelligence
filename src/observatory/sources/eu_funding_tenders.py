@@ -3,7 +3,8 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 from typing import Any
 from urllib.parse import quote
 
@@ -16,6 +17,7 @@ EU_PORTAL_BASE = "https://ec.europa.eu/info/funding-tenders/opportunities/portal
 _EU_IDENTIFIER = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _EDCTP3_MARKERS = ("edctp3", "edctp 3", "global health edctp")
 MAX_JSON_BYTES = 2_000_000
+BRUSSELS = ZoneInfo("Europe/Brussels")
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,23 @@ def _parse_api_date(value: Any) -> datetime | None:
         return None
 
 
+def _eu_deadline(value: Any) -> tuple[date, datetime | None] | None:
+    if not value:
+        return None
+    raw = str(value).strip()
+    parsed = _parse_api_date(raw)
+    if parsed is None:
+        return None
+    # SEDIA has emitted date-only fields as UTC midnight; a clock of 00:00
+    # in this date field does not establish a reliable submission cutoff.
+    if len(raw) == 10 or parsed.time() == datetime.min.time():
+        return parsed.date(), None
+    if not datetime.fromisoformat(raw.replace("Z", "+00:00")).tzinfo:
+        # Explicit clock, but no source zone. Do not claim an exact instant.
+        return parsed.date(), None
+    return parsed.astimezone(BRUSSELS).date(), parsed
+
+
 def is_edctp3_record(record: dict[str, Any]) -> bool:
     values = (
         _first(record, "identifier", "topicIdentifier", "callIdentifier", "id"),
@@ -104,7 +123,17 @@ def normalise_eu_record(record: dict[str, Any]) -> Opportunity:
     # For multiple stages, use the earliest deadline rather than implying that
     # a later stage is open to new applicants.
     values = deadlines if isinstance(deadlines, list) else [deadlines]
-    closing_at = min((date for value in values if (date := _parse_api_date(value))), default=None)
+    stages = [parsed for value in values if (parsed := _eu_deadline(value))]
+    closing_at = closing_date_only = None
+    if stages:
+        first_day = min(day for day, _ in stages)
+        # A date-only stage on the earliest date can close before any exact
+        # timestamps on that date; do not use a later time as its cutoff.
+        first_day_cutoffs = [instant for day, instant in stages if day == first_day]
+        if None in first_day_cutoffs:
+            closing_date_only = first_day
+        else:
+            closing_at = min(first_day_cutoffs)
     ccm2_id = _first(record, "ccm2Id", "callccm2Id", "nid")
     authoritative_url = _first(record, "url")
     provenance = "Normalised deterministically from the European Commission Funding & Tenders public Search API. Eligibility remains unverified until explicit structured rules are available."
@@ -117,7 +146,7 @@ def normalise_eu_record(record: dict[str, Any]) -> Opportunity:
         provenance += " Topic identifier was not in the expected format; linked to portal search rather than a derived deep link."
     if ccm2_id:
         provenance += f" ccm2Id={ccm2_id}."
-    return Opportunity(source_id="eu_funding_tenders", external_id=identifier, title=title, funder="European Commission", programme=str(programme) if programme is not None else None, primary_url=primary_url, status=status, opening_at=opening_at, closing_at=closing_at, global_majority_access="unclear", source_checked_at=datetime.now(timezone.utc), provenance_note=provenance)
+    return Opportunity(source_id="eu_funding_tenders", external_id=identifier, title=title, funder="European Commission", programme=str(programme) if programme is not None else None, primary_url=primary_url, status=status, funder_open_confirmed=status == OpportunityStatus.open and closing_date_only is not None, opening_at=opening_at, closing_at=closing_at, closing_date_only=closing_date_only, global_majority_access="unclear", source_checked_at=datetime.now(timezone.utc), provenance_note=provenance)
 
 
 def normalise_edctp3_record(record: dict[str, Any]) -> Opportunity:

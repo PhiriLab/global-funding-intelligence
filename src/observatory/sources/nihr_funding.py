@@ -1,11 +1,55 @@
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import timezone
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 from observatory.funding_adapter import FundingSnapshot, fetch_primary_html
-from observatory.funding_extract import ExtractedFundingRecord, extract_structured_funding
+from observatory.funding_extract import ExtractedFundingRecord, extract_structured_funding, _parse_date, _value_after_label, visible_lines
 
 NIHR_FUNDING_URL = "https://www.nihr.ac.uk/funding-opportunities"
+NIHR_PDG_OCTOBER_2026 = (
+    "https://www.nihr.ac.uk/funding/programme-development-grants-october-2026/"
+    "2026522-2026521-2026520-2026519"
+)
+
+
+def is_pdg_october_2026(url: str) -> bool:
+    parsed = urlparse(url)
+    return parsed.hostname in {"nihr.ac.uk", "www.nihr.ac.uk"} and (
+        parsed.path.rstrip("/") == urlparse(NIHR_PDG_OCTOBER_2026).path
+    )
+
+
+def _extract_pdg_october_2026(snapshot: FundingSnapshot) -> ExtractedFundingRecord:
+    # Pin the round, not the dates. Read current status and exact times from NIHR.
+    if not is_pdg_october_2026(snapshot.final_url):
+        raise ValueError("NIHR PDG detail redirected away from the expected round")
+    record = extract_structured_funding(snapshot)
+    lines = visible_lines(snapshot.text)
+    if record.title.casefold() != "programme development grants - october 2026":
+        raise ValueError("unexpected NIHR PDG round title")
+    status = (record.status or "").strip().casefold()
+    if status not in {"open", "closing soon", "closed", "upcoming"}:
+        raise ValueError("unrecognised NIHR PDG status")
+    uk = ZoneInfo("Europe/London")
+
+    def parse_exact(label: str):
+        raw = _value_after_label(lines, label) or ""
+        date, _ = _parse_date(raw.replace(" at ", " "))
+        if date is None or ":" not in raw:
+            raise ValueError(f"NIHR PDG {label.lower()} lacks a verifiable time")
+        return date.replace(tzinfo=uk).astimezone(timezone.utc)
+
+    opens, closes = parse_exact("Opening date"), parse_exact("Closing date")
+    if opens >= closes:
+        raise ValueError("NIHR PDG dates are inconsistent")
+    return replace(record, primary_url=NIHR_PDG_OCTOBER_2026,
+                   status="open" if status == "closing soon" else status,
+                   opening_at=opens, closing_at=closes, eligibility_evidence=(),
+                   extraction_warnings=(), rolling=False)
+
 
 
 def _is_nihr_opportunity_url(url: str) -> bool:
@@ -38,6 +82,8 @@ async def fetch_nihr_opportunity(url: str) -> ExtractedFundingRecord:
         url,
         keywords=("fund", "call", "programme", "award", "global-health"),
     )
+    if is_pdg_october_2026(url):
+        return _extract_pdg_october_2026(snapshot)
     return extract_structured_funding(snapshot)
 
 

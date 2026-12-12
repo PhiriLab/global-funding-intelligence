@@ -109,3 +109,17 @@ def test_mrff_calendar_uses_exact_local_close_and_leaves_eligibility_unknown():
     assert item.global_majority_access == "unclear"
     assert "Minimum data due 2027-02-10" in item.provenance_note
     assert current_open_feed(build_public_feed(records, generated_at=NOW)).opportunity_count == 1
+
+
+def test_gcc_explicit_empty_current_section_ignores_past_cards():
+    from datetime import datetime, timezone
+    from observatory.sources.gcc_current_calls import parse_gcc_current_calls
+    from observatory.funding_adapter import FundingSnapshot
+    url = "https://www.grandchallenges.ca/apply-for-funding/"
+    html = """
+    <main><h2>Current Opportunities</h2>
+    <p>We do not have any open funding opportunities at the moment.</p>
+    <h2>Past Opportunities</h2><div class="wp-block-column"><h3>Past call</h3></div></main>
+    """
+    snapshot = FundingSnapshot("grand_challenges_canada", url, url, 200, html, "sample", ())
+    assert parse_gcc_current_calls(snapshot, now=datetime(2026, 12, 12, tzinfo=timezone.utc)) == ((), ())

@@ -32,11 +32,17 @@ def parse_gcc_current_calls(snapshot: FundingSnapshot, *, now: datetime) -> tupl
     out = {}
     incomplete = False
     cards_seen = 0
+    explicitly_empty = False
     for part in section.next_siblings:
         if getattr(part, "name", None) == "h2":
             break
         if not getattr(part, "name", None):
             continue
+        if part.name == "p" and part.get_text(" ", strip=True).casefold().rstrip(".") in {
+            "we do not have any open funding opportunities at the moment",
+            "there are currently no open funding opportunities",
+        }:
+            explicitly_empty = True
         for heading in part.select(".wp-block-column h3"):
             cards_seen += 1
             card = heading.find_parent(class_="wp-block-column")
@@ -70,5 +76,9 @@ def parse_gcc_current_calls(snapshot: FundingSnapshot, *, now: datetime) -> tupl
                 closing_at=deadline, source_checked_at=now, raw_source_hash=snapshot.content_hash,
                 provenance_note="Official GCC Current Opportunities section and matching ET/UTC application deadline; eligibility not inferred.",
             )
+    if explicitly_empty:
+        if cards_seen:
+            return (), ("GCC current section contains conflicting open-card and no-open notices.",)
+        return (), ()
     notes = ("Some GCC current cards could not be verified; see the funder.",) if incomplete or not cards_seen else ()
     return tuple(out.values()), notes
