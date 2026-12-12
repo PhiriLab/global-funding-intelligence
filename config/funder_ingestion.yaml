@@ -94,10 +94,10 @@ sources:
     region: global_majority
     primary_url: https://www.grandchallenges.ca/apply-for-funding/
     ingestion: structured_html
-    automation: index_only
+    automation: structured_beta
     priority: high
     global_majority: direct
-    notes: Funding calls frequently use Fluxx; structured extraction profile still required before live structured status.
+    notes: Publishes only calls in the official Current Opportunities section with an explicit matching ET and UTC deadline; applicant routes are not inferred.
 
   gates_foundation:
     name: Gates Foundation

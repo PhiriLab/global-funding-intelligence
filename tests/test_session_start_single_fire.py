@@ -32,3 +32,19 @@ def test_session_start_fires_once_despite_concurrent_telemetry_posts():
     # The originating events must still be forwarded, with page_ready rewritten to page_view.
     assert "page_view" in result["sent"]
     assert "page_ready" not in result["sent"]
+
+
+@pytest.mark.parametrize("settings", [
+    {"GFI_TEST_QUERY": "?gfi_telemetry=off"},
+    {"GFI_TEST_QUERY": "?gfi_telemetry=on&gfi_telemetry=off"},
+    {"GFI_TEST_WEBDRIVER": "1"},
+    {"GFI_TEST_HOST": "preview.example"},
+])
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is required to drive the browser module")
+def test_test_and_preview_sessions_never_reach_the_usage_endpoint(settings):
+    import os
+    out = subprocess.run(
+        ["node", str(HARNESS), str(MODULE)], env={**os.environ, **settings},
+        capture_output=True, text=True, timeout=60, check=True,
+    )
+    assert json.loads(out.stdout)["sent"] == []

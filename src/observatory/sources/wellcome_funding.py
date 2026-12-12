@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import re
+from urllib.parse import urlparse
+
 from observatory.funding_adapter import FundingSnapshot, fetch_primary_html
 from observatory.funding_extract import ExtractedFundingRecord, extract_structured_funding
 
@@ -22,8 +25,12 @@ async def fetch_wellcome_opportunity(url: str) -> ExtractedFundingRecord:
 
 async def discover_wellcome_opportunities(limit: int = 30) -> tuple[str, ...]:
     index = await fetch_wellcome_index()
-    excluded = {WELLCOME_SCHEMES_URL.rstrip("/"), WELLCOME_DEADLINES_URL.rstrip("/")}
-    candidates = tuple(url for url in index.candidate_links if url.rstrip("/") not in excluded)
+    candidates = tuple(dict.fromkeys(
+        parsed._replace(path=parsed.path.rstrip("/"), query="", fragment="").geturl()
+        for url in index.candidate_links if (parsed := urlparse(url)).scheme == "https"
+        and parsed.netloc == "wellcome.org"
+        and re.fullmatch(r"/research-funding/schemes/[a-z0-9-]+/?", parsed.path)
+    ))
     return candidates[: max(0, limit)]
 
 

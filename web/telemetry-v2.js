@@ -23,18 +23,22 @@
       }
       return id;
     } catch (_) {
-      return uuid();
+      return null;
     }
   }
 
-  const session = sessionId();
+  // Browser checks must use the opt-out URL before first load.
+  const optedOut = (() => {
+    const requested = new URLSearchParams(location.search).getAll('gfi_telemetry').includes('off');
+    try {
+      if (requested) sessionStorage.setItem('gfi_telemetry_off', '1');
+      if (sessionStorage.getItem('gfi_telemetry_off') === '1' || requested) return true;
+    } catch (_) { return true; }
+    return navigator.webdriver === true || navigator.doNotTrack === '1' ||
+      navigator.globalPrivacyControl === true || location.hostname.toLowerCase() !== 'phirilab.github.io';
+  })();
 
-  function trafficClass() {
-    if (navigator.webdriver) return 'automated';
-    const h = location.hostname.toLowerCase();
-    if (h === 'localhost' || h === '127.0.0.1' || h.endsWith('.local')) return 'development';
-    return 'production';
-  }
+  const session = optedOut ? null : sessionId();
 
   function surface() {
     if (window.self === window.top) return 'direct';
@@ -69,11 +73,12 @@
     body.session_id = session;
     body.client_event_id = uuid();
     body.event_version = 2;
-    body.traffic_class = trafficClass();
+    body.traffic_class = 'production';
     body.surface = surface();
     body.referrer_class = referrerClass();
     body.entry_host = entryHost();
     if (!body.properties || typeof body.properties !== 'object' || Array.isArray(body.properties)) body.properties = {};
+    body.properties.traffic_contract = 'production-v2-test-exclusion-1';
     if (body.event_name === 'primary_source_open' && (!body.properties.source_id || body.properties.source_id === 'unknown') && lastSourceId) {
       body.properties.source_id = lastSourceId;
     }
@@ -117,16 +122,19 @@
 
   window.fetch = async function(input, init = {}) {
     if (!telemetryRequest(input, init)) return nativeFetch(input, init);
+    if (!session) return new Response(null, {status: 204});
     let body;
     try { body = typeof init.body === 'string' ? JSON.parse(init.body) : init.body; }
-    catch (_) { return nativeFetch(input, init); }
-    if (!body || typeof body !== 'object') return nativeFetch(input, init);
+    catch (_) { return new Response(null, {status: 204}); }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return new Response(null, {status: 204});
     const url = typeof input === 'string' ? input : input.url;
     const headers = init.headers || {};
     await sendSessionStart(url, headers);
     const enriched = enrich(body);
     return nativeFetch(input, {...init, body: JSON.stringify(enriched)});
   };
+
+  window.gfiUsageTelemetryReady = Boolean(session);
 
   document.addEventListener('click', event => {
     const link = event.target.closest?.('a.source-link');

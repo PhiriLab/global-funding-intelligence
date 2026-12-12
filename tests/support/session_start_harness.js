@@ -9,8 +9,8 @@ global.sessionStorage = {
   getItem: k => (k in store ? store[k] : null),
   setItem: (k, v) => { store[k] = String(v); }
 };
-global.navigator = { language: 'en-GB', webdriver: false };
-global.location = { hostname: 'phirilab.github.io', href: 'https://phirilab.github.io/' };
+Object.defineProperty(global, 'navigator', {configurable: true, value: { language: 'en-GB', webdriver: process.env.GFI_TEST_WEBDRIVER === '1' }});
+global.location = { hostname: process.env.GFI_TEST_HOST || 'phirilab.github.io', search: process.env.GFI_TEST_QUERY || '', href: 'https://phirilab.github.io/' };
 global.document = { referrer: '', addEventListener() {} };
 globalThis.crypto = { randomUUID: () => 'aaaaaaaa-bbbb-4ccc-8ddd-' + (Math.random() * 1e12 | 0) };
 

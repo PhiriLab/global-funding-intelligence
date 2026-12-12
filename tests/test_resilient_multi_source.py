@@ -48,6 +48,7 @@ def test_eu_failure_does_not_abort_other_sources(monkeypatch):
     monkeypatch.setattr(resilient, "collect_fogarty", empty)
     monkeypatch.setattr(resilient, "collect_grand_challenges_canada_watch", gcc)
 
+
     feed, results = asyncio.run(resilient.fetch_resilient_multi_source_public_feed(generated_at=NOW))
     assert feed.opportunity_count == 1
     assert feed.opportunities[0].source_id == "ukri_funding_finder"

@@ -12,14 +12,15 @@ from .public_funding_export import resolve_source_state
 from .public_opportunity_feed import PublicOpportunityFeed, PublicSourceHealth, SourceHealthState, build_public_feed
 from .source_eligibility_evidence import summarise_eligibility_evidence
 from .structured_eligibility import extract_structured_eligibility
+from .sources.gcc_current_calls import parse_gcc_current_calls
 from .sources.fogarty_funding import collect_fogarty_opportunities
 from .sources.global_health_funders import (
     discover_idrc_opportunities,
     discover_science_for_africa_opportunities,
     extract_funder_opportunity,
-    grand_challenges_canada_watch_state,
+    fetch_funder_index,
 )
-from .sources.nihr_funding import discover_nihr_opportunities, fetch_nihr_brc_open_calls, fetch_nihr_opportunity
+from .sources.nihr_funding import NIHR_PDG_OCTOBER_2026, PDG_BACKUP_PROVENANCE, discover_nihr_opportunities, fetch_nihr_brc_open_calls, fetch_nihr_opportunity, is_pdg_october_2026
 from .sources.ukri_funding import discover_ukri_opportunities, fetch_ukri_opportunity
 from .sources.wellcome_funding import discover_wellcome_opportunities, fetch_wellcome_deadlines, fetch_wellcome_opportunity, rolling_wellcome_opportunities
 
@@ -140,6 +141,8 @@ async def _collect_html_source(
         if not _publishable_record(result, retain_closed=retain_closed):
             continue
         opportunity = to_opportunity(result)
+        if PDG_BACKUP_PROVENANCE in result.extraction_warnings:
+            opportunity = opportunity.model_copy(update={"provenance_note": PDG_BACKUP_PROVENANCE})
         opportunity = _attach_eligibility_evidence(result, opportunity)
         opportunity = _attach_structured_eligibility(result, opportunity)
         if not retain_closed and opportunity.status == OpportunityStatus.closed:
@@ -161,7 +164,19 @@ async def collect_ukri(*, limit: int = 20) -> SourceCollectionResult:
 
 async def collect_nihr(*, limit: int = 20) -> SourceCollectionResult:
     primary = await _collect_html_source("nihr_funding", discover_nihr_opportunities, fetch_nihr_opportunity, limit=limit)
-    if limit <= 0 or (not primary.errors and primary.accepted):
+    if limit <= 0:
+        return primary
+    needs_calendar = bool(primary.errors or not primary.accepted)
+    if not any(is_pdg_october_2026(str(item.primary_url)) for item in primary.opportunities):
+        async def pinned_round(_limit: int) -> tuple[str, ...]:
+            return (NIHR_PDG_OCTOBER_2026,)
+        pdg = await _collect_html_source("nihr_funding", pinned_round, fetch_nihr_opportunity, limit=1)
+        primary = SourceCollectionResult(
+            primary.source_id, primary.opportunities + pdg.opportunities,
+            primary.discovered + pdg.discovered, primary.accepted + pdg.accepted,
+            primary.errors + pdg.errors,
+        )
+    if not needs_calendar:
         return primary
     try:
         backup = await fetch_nihr_brc_open_calls()
@@ -238,25 +253,14 @@ async def collect_idrc(*, limit: int = 20) -> SourceCollectionResult:
 
 
 async def collect_grand_challenges_canada_watch() -> SourceCollectionResult:
+    now = datetime.now(timezone.utc)
     try:
-        confirmed_empty, note = await grand_challenges_canada_watch_state()
+        snapshot = await fetch_funder_index("grand_challenges_canada")
+        records, notes = parse_gcc_current_calls(snapshot, now=now)
     except Exception as exc:
-        return SourceCollectionResult(
-            source_id="grand_challenges_canada",
-            opportunities=(),
-            discovered=0,
-            accepted=0,
-            errors=(f"watch failed: {type(exc).__name__}: {exc}",),
-        )
-    if confirmed_empty:
-        return SourceCollectionResult("grand_challenges_canada", (), 0, 0)
-    return SourceCollectionResult(
-        "grand_challenges_canada",
-        (),
-        0,
-        0,
-        (note,),
-    )
+        return SourceCollectionResult("grand_challenges_canada", (), 0, 0,
+                                      (f"Current opportunities check failed: {type(exc).__name__}",))
+    return SourceCollectionResult("grand_challenges_canada", records, len(records), len(records), notes)
 
 
 async def collect_fogarty(*, limit: int = 20) -> SourceCollectionResult:
