@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from datetime import datetime, timezone
 from urllib.parse import urlparse
@@ -8,7 +9,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from observatory.funding_adapter import FundingSnapshot, fetch_primary_html
-from observatory.funding_extract import ExtractedFundingRecord, extract_structured_funding, _parse_date, _value_after_label, visible_lines
+from observatory.funding_extract import ExtractedFundingRecord, extract_structured_funding, _value_after_label, visible_lines
 
 NIHR_FUNDING_URL = "https://www.nihr.ac.uk/funding-opportunities"
 NIHR_PDG_OCTOBER_2026 = (
@@ -78,9 +79,10 @@ def _extract_pdg_october_2026(snapshot: FundingSnapshot) -> ExtractedFundingReco
 
     def parse_exact(label: str):
         raw = _value_after_label(lines, label) or ""
-        date, _ = _parse_date(raw.replace(" at ", " "))
-        if date is None or ":" not in raw:
+        local_value = re.fullmatch(r"(\d{1,2} [A-Za-z]+ \d{4}) at (\d{1,2}:\d{2})\s*([ap]m)", raw, re.I)
+        if not local_value:
             raise ValueError(f"NIHR PDG {label.lower()} lacks a verifiable time")
+        date = datetime.strptime(" ".join(local_value.groups()), "%d %B %Y %I:%M %p")
         return date.replace(tzinfo=uk).astimezone(timezone.utc)
 
     opens, closes = parse_exact("Opening date"), parse_exact("Closing date")

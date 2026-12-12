@@ -150,3 +150,17 @@ def test_grantconnect_requires_current_exact_primary_detail_and_deadline():
         parse(html.replace("ACT Local Time", "time zone unknown"))
     with pytest.raises(ValueError):
         parse(html.replace("GO ID:</span> GO8734", "GO ID:</span> GO1000"))
+
+
+def test_grantconnect_current_discovery_uses_verified_nhmrc_links_only():
+    from observatory.funding_adapter import FundingSnapshot
+    from observatory.sources.nhmrc_mrff import GRANTCONNECT_CURRENT, parse_grantconnect_current
+    key = "1326b496-6753-4182-a95d-5725fc768cfe"
+    html = f"""<h1>Current Grant Opportunity List</h1>
+    <div class="listInner">Agency: National Health and Medical Research Council (NHMRC)
+    <a href="/Go/Show?GoUuid={key}">GO8734</a>
+    <a href="https://example.com/Go/Show?GoUuid={key}">GO1111</a></div>
+    <div class="listInner">Agency: Other
+    <a href="/Go/Show?GoUuid={key}">GO2222</a></div>"""
+    snapshot = FundingSnapshot("nhmrc_mrff", GRANTCONNECT_CURRENT, GRANTCONNECT_CURRENT, 200, html, "sample", ())
+    assert parse_grantconnect_current(snapshot) == {"GO8734": key}

@@ -17,6 +17,8 @@ from observatory.funding_models import Opportunity, OpportunityStatus
 URL = "https://www.nhmrc.gov.au/funding/calendar"
 SOURCE = "nhmrc_mrff"
 HOST = "www.nhmrc.gov.au"
+GRANTCONNECT_CURRENT = ("https://www.grants.gov.au/Go/List?GoId=&Keyword=mrff"
+                        "&KeywordTypeSearch=AllWord&orderBy=Close+Date+%26+Time+-+Ascending")
 CANBERRA = ZoneInfo("Australia/Canberra")
 HEADERS = ("funding scheme", "applications open", "minimum data due", "applications close")
 
@@ -34,9 +36,9 @@ _GRANTCONNECT_IDS = {
 }
 
 
-def parse_grantconnect(snapshot: FundingSnapshot, *, code: str, now: datetime) -> Opportunity | None:
+def parse_grantconnect(snapshot: FundingSnapshot, *, code: str, now: datetime, token: str | None = None) -> Opportunity | None:
     parsed = urlparse(snapshot.final_url)
-    candidate_token = _GRANTCONNECT_IDS.get(code)
+    candidate_token = token or _GRANTCONNECT_IDS.get(code)
     if (not candidate_token or parsed.scheme != "https" or parsed.netloc != "www.grants.gov.au"
             or parsed.path.casefold() != "/go/show" or
             parse_qs(parsed.query).get("GoUuid", [""])[0].casefold() != candidate_token.casefold()):
@@ -73,22 +75,63 @@ def parse_grantconnect(snapshot: FundingSnapshot, *, code: str, now: datetime) -
     )
 
 
+def parse_grantconnect_current(snapshot: FundingSnapshot) -> dict[str, str]:
+    parsed = urlparse(snapshot.final_url)
+    if parsed.scheme != "https" or parsed.netloc != "www.grants.gov.au" or parsed.path.casefold() != "/go/list":
+        raise ValueError("unexpected GrantConnect current-index URL")
+    soup = BeautifulSoup(snapshot.text, "html.parser")
+    heading = soup.find("h1")
+    if not heading or heading.get_text(" ", strip=True) != "Current Grant Opportunity List":
+        raise ValueError("GrantConnect current index not recognised")
+    out = {}
+    cards = soup.select(".listInner")
+    if not cards:
+        if re.search(r"\b(?:no (?:grant opportunities|results) (?:were )?found|0 results)\b", soup.get_text(" ", strip=True), re.I):
+            return out
+        raise ValueError("GrantConnect did not confirm empty results")
+    for card in cards:
+        label = card.get_text(" ", strip=True)
+        if "Agency: National Health and Medical Research Council (NHMRC)" not in label:
+            continue
+        for link in card.select("a[href]"):
+            code = link.get_text(" ", strip=True)
+            target = urlparse(urljoin(GRANTCONNECT_CURRENT, link["href"]))
+            token = parse_qs(target.query).get("GoUuid", [""])[0]
+            if (re.fullmatch(r"GO\d+", code) and target.scheme == "https"
+                    and target.netloc == "www.grants.gov.au" and target.path.casefold() == "/go/show"
+                    and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", token, re.I)):
+                if code in out and out[code].casefold() != token.casefold():
+                    raise ValueError("conflicting GrantConnect links for a grant")
+                out[code] = token
+    return out
+
+
 async def fetch_grantconnect_mrff():
     now = datetime.now(timezone.utc)
     limit = asyncio.Semaphore(4)
+    limited_discovery = 0
+    try:
+        index = await fetch_primary_html(SOURCE, GRANTCONNECT_CURRENT, timeout=12)
+        current = parse_grantconnect_current(index)
+    except (httpx.HTTPError, ValueError):
+        current = _GRANTCONNECT_IDS
+        limited_discovery = 1
+    # No calendar-derived status: only an affirmative current detail can publish.
+    # Bound this source to the first results page and at most 25 detail requests.
+    cases = list(current.items())[:25]
 
     async def probe(code, token):
         async with limit:
             url = f"https://www.grants.gov.au/Go/Show?GoUuid={token}"
             snap = await fetch_primary_html(SOURCE, url, timeout=12)
-            return parse_grantconnect(snap, code=code, now=now)
+            return parse_grantconnect(snap, code=code, now=now, token=token)
 
-    results = await asyncio.gather(*(probe(code, key) for code, key in _GRANTCONNECT_IDS.items()), return_exceptions=True)
+    results = await asyncio.gather(*(probe(code, key) for code, key in cases), return_exceptions=True)
     rows = tuple(result for result in results if isinstance(result, Opportunity))
     errors = sum(isinstance(result, BaseException) for result in results)
-    if errors == len(results):
+    if results and errors == len(results):
         raise RuntimeError("all official GrantConnect detail checks failed")
-    return rows, errors
+    return rows, errors + limited_discovery + max(0, len(current) - len(cases))
 
 
 def parse_calendar(snapshot: FundingSnapshot, *, now: datetime) -> tuple[tuple[Opportunity, ...], int]:
@@ -149,11 +192,4 @@ def parse_calendar(snapshot: FundingSnapshot, *, now: datetime) -> tuple[tuple[O
 
 
 async def fetch_nhmrc_mrff() -> tuple[tuple[Opportunity, ...], int]:
-    try:
-        snapshot = await fetch_primary_html(SOURCE, URL, timeout=15)
-        records, skipped = parse_calendar(snapshot, now=datetime.now(timezone.utc))
-        if records or not skipped:
-            return records, skipped
-    except (httpx.HTTPError, ValueError):
-        pass
     return await fetch_grantconnect_mrff()

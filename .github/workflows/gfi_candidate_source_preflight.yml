@@ -44,18 +44,17 @@ jobs:
           print("Candidate source states:", states)
           failures = []
           check_window = datetime.datetime(2026, 12, 16, 13, tzinfo=datetime.timezone.utc)
-          if now < check_window:
-              if not any("programme-development-grants-october-2026" in r["primary_url"] for r in rows):
-                  failures.append("current October NIHR PDG round not restored")
-              if by_source["nhmrc_mrff"] == 0:
-                  failures.append("verified open MRFF rounds not restored")
-              if states.get("grand_challenges_canada") not in {"healthy", "empty"}:
-                  failures.append("GCC current status unverified")
+          if now < check_window and not any("programme-development-grants-october-2026" in r["primary_url"] for r in rows):
+              failures.append("current October NIHR PDG round not restored")
+          if states.get("nhmrc_mrff") == "unavailable" or (now < check_window and by_source["nhmrc_mrff"] == 0):
+              failures.append("verified open MRFF rounds not restored")
+          if states.get("grand_challenges_canada") not in {"healthy", "empty", "partial"}:
+              failures.append("GCC current status unverified")
+          if now < datetime.datetime(2027, 2, 24, 11, tzinfo=datetime.timezone.utc):
               call = next((r for r in rows if r.get("external_id", "").upper() == "EU4H-2027-SANTE-01-PJ-06"), None)
               print("HaDEA checked deadline:", (call.get("closing_at"), call.get("closing_date_only")) if call else "missing")
-              if not call or not (call.get("closing_at") == "2027-02-24T11:00:00Z" or
-                      (not call.get("closing_at") and call.get("closing_date_only") == "2027-02-24")):
-                  failures.append("HaDEA AI call missing or incorrect deadline")
+              if not call or call.get("closing_at") != "2027-02-24T11:00:00Z":
+                  failures.append("HaDEA AI call missing or exact deadline unverified")
           if failures:
               import asyncio
               from observatory.sources.nhmrc_mrff import fetch_nhmrc_mrff
