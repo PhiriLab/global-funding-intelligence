@@ -6,7 +6,7 @@ import re
 
 import httpx
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urljoin, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
@@ -19,6 +19,76 @@ SOURCE = "nhmrc_mrff"
 HOST = "www.nhmrc.gov.au"
 CANBERRA = ZoneInfo("Australia/Canberra")
 HEADERS = ("funding scheme", "applications open", "minimum data due", "applications close")
+
+
+# Links published in the Department of Health's current MRFF table. The portal
+# is authoritative for status on every refresh; pins never imply an open call.
+_GRANTCONNECT_IDS = {
+    "GO8734": "1326b496-6753-4182-a95d-5725fc768cfe",
+    "GO8704": "64da44f8-ca93-43d5-afc2-4af9c2a38fd0",
+    "GO8688": "9fed3afb-27e9-4be7-ba26-32dd5f840a4f",
+    "GO8671": "0912e215-2eb2-498d-b764-653d7bbf6454",
+    "GO8672": "A975F59B-AEE1-4368-88A5-E7570BAE5327",
+    "GO8647": "bbe71953-1721-48e4-96c5-44c310a12d73",
+    "GO8645": "be8cc4c6-5a4d-4fb3-bab3-f62deeec4295",
+}
+
+
+def parse_grantconnect(snapshot: FundingSnapshot, *, code: str, now: datetime) -> Opportunity | None:
+    parsed = urlparse(snapshot.final_url)
+    candidate_token = _GRANTCONNECT_IDS.get(code)
+    if (not candidate_token or parsed.scheme != "https" or parsed.netloc != "www.grants.gov.au"
+            or parsed.path.casefold() != "/go/show" or
+            parse_qs(parsed.query).get("GoUuid", [""])[0].casefold() != candidate_token.casefold()):
+        raise ValueError("unexpected GrantConnect detail URL")
+    soup = BeautifulSoup(snapshot.text, "html.parser")
+    heading = soup.find("h1")
+    headline = heading.get_text(" ", strip=True) if heading else ""
+    if headline in {f"Closed Grant Opportunity View - {code}", f"Archived Grant Opportunity View - {code}"}:
+        return None
+    if headline != f"Current Grant Opportunity View - {code}":
+        raise ValueError("GrantConnect did not confirm current application status")
+    fields = {}
+    for node in soup.select(".list-desc"):
+        labels = node.find_all("span", recursive=False)
+        if labels:
+            label = labels[0].get_text(" ", strip=True)
+            fields[label] = node.get_text(" ", strip=True).removeprefix(label).strip()
+    title = soup.select_one("p.font20")
+    if (fields.get("GO ID:") != code or not title or not title.get_text(" ", strip=True).startswith("MRFF")
+            or "National Health and Medical Research Council" not in fields.get("Agency:", "")):
+        raise ValueError("GrantConnect did not confirm the expected MRFF grant")
+    match = re.match(r"^(\d{1,2}-[A-Za-z]{3}-\d{4} \d{1,2}:\d{2} [ap]m) \(ACT Local Time\)", fields.get("Close Date & Time:", ""), re.I)
+    if not match:
+        raise ValueError("GrantConnect did not provide an exact ACT deadline")
+    close = datetime.strptime(match[1], "%d-%b-%Y %I:%M %p").replace(tzinfo=CANBERRA)
+    if close <= now:
+        return None
+    return Opportunity(
+        source_id=SOURCE, external_id=code, programme="Medical Research Future Fund",
+        title=title.get_text(" ", strip=True), funder="Australian Government (administered by NHMRC)",
+        primary_url=snapshot.final_url, status=OpportunityStatus.open, funder_open_confirmed=True,
+        closing_at=close, source_checked_at=now, raw_source_hash=snapshot.content_hash,
+        provenance_note="Official GrantConnect detail confirms current status and exact ACT cutoff. Check applicant eligibility at source.",
+    )
+
+
+async def fetch_grantconnect_mrff():
+    now = datetime.now(timezone.utc)
+    limit = asyncio.Semaphore(4)
+
+    async def probe(code, token):
+        async with limit:
+            url = f"https://www.grants.gov.au/Go/Show?GoUuid={token}"
+            snap = await fetch_primary_html(SOURCE, url, timeout=12)
+            return parse_grantconnect(snap, code=code, now=now)
+
+    results = await asyncio.gather(*(probe(code, key) for code, key in _GRANTCONNECT_IDS.items()), return_exceptions=True)
+    rows = tuple(result for result in results if isinstance(result, Opportunity))
+    errors = sum(isinstance(result, BaseException) for result in results)
+    if errors == len(results):
+        raise RuntimeError("all official GrantConnect detail checks failed")
+    return rows, errors
 
 
 def parse_calendar(snapshot: FundingSnapshot, *, now: datetime) -> tuple[tuple[Opportunity, ...], int]:
@@ -81,7 +151,9 @@ def parse_calendar(snapshot: FundingSnapshot, *, now: datetime) -> tuple[tuple[O
 async def fetch_nhmrc_mrff() -> tuple[tuple[Opportunity, ...], int]:
     try:
         snapshot = await fetch_primary_html(SOURCE, URL, timeout=15)
-    except (httpx.TimeoutException, httpx.ConnectError):
-        await asyncio.sleep(1)
-        snapshot = await fetch_primary_html(SOURCE, URL, timeout=15)
-    return parse_calendar(snapshot, now=datetime.now(timezone.utc))
+        records, skipped = parse_calendar(snapshot, now=datetime.now(timezone.utc))
+        if records or not skipped:
+            return records, skipped
+    except (httpx.HTTPError, ValueError):
+        pass
+    return await fetch_grantconnect_mrff()

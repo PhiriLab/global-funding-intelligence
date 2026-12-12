@@ -67,7 +67,7 @@ jobs:
                       if isinstance(result, tuple):
                           print(label, "records", len(result[0]), "skipped", result[1])
                   except Exception as exc:
-                      print(label, type(exc).__name__, str(exc).splitlines()[0][:250])
+                      print(label, type(exc).__name__, str(exc).partition("\n")[0][:250])
 
               async def run_probes():
                   await asyncio.gather(probe("NIHR canonical", fetch_nihr_opportunity(NIHR_PDG_OCTOBER_2026)),

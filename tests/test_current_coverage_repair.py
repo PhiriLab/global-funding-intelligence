@@ -123,3 +123,30 @@ def test_gcc_explicit_empty_current_section_ignores_past_cards():
     """
     snapshot = FundingSnapshot("grand_challenges_canada", url, url, 200, html, "sample", ())
     assert parse_gcc_current_calls(snapshot, now=datetime(2026, 12, 12, tzinfo=timezone.utc)) == ((), ())
+
+
+def test_grantconnect_requires_current_exact_primary_detail_and_deadline():
+    from datetime import datetime, timezone
+    import pytest
+    from observatory.funding_adapter import FundingSnapshot
+    from observatory.sources.nhmrc_mrff import parse_grantconnect
+    url = "https://www.grants.gov.au/Go/Show?GoUuid=1326b496-6753-4182-a95d-5725fc768cfe"
+    html = """<h1>Current Grant Opportunity View - GO8734</h1>
+    <p class="font20">MRFF – Support for Research Administration Costs Grant Opportunity</p>
+    <div class="list-desc"><span>GO ID:</span> GO8734</div>
+    <div class="list-desc"><span>Agency:</span> National Health and Medical Research Council (NHMRC)</div>
+    <div class="list-desc"><span>Close Date &amp; Time:</span>16-Dec-2026 5:00 pm (ACT Local Time)</div>"""
+    kickoff = datetime(2026, 12, 12, tzinfo=timezone.utc)
+    cutoff = datetime(2026, 12, 16, 6, tzinfo=timezone.utc)
+
+    def parse(text, now=kickoff):
+        return parse_grantconnect(FundingSnapshot("nhmrc_mrff", url, url, 200, text, "sample", ()),
+                                  code="GO8734", now=now)
+
+    assert parse(html).closing_at == cutoff
+    assert parse(html, cutoff) is None
+    assert parse(html.replace("Current Grant", "Closed Grant")) is None
+    with pytest.raises(ValueError):
+        parse(html.replace("ACT Local Time", "time zone unknown"))
+    with pytest.raises(ValueError):
+        parse(html.replace("GO ID:</span> GO8734", "GO ID:</span> GO1000"))
