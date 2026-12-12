@@ -42,13 +42,35 @@ jobs:
           states = {s["source_id"]: s["health"] for s in feed["source_health"]}
           print("Candidate current calls by source:", dict(by_source))
           print("Candidate source states:", states)
+          failures = []
           check_window = datetime.datetime(2026, 12, 16, 13, tzinfo=datetime.timezone.utc)
           if now < check_window:
-              assert any("programme-development-grants-october-2026" in r["primary_url"] for r in rows), "current October NIHR PDG round not restored"
-              assert by_source["nhmrc_mrff"] > 0, "verified open MRFF rounds not restored"
-              assert states.get("grand_challenges_canada") in {"healthy", "empty"}, "GCC current status unverified"
+              if not any("programme-development-grants-october-2026" in r["primary_url"] for r in rows):
+                  failures.append("current October NIHR PDG round not restored")
+              if by_source["nhmrc_mrff"] == 0:
+                  failures.append("verified open MRFF rounds not restored")
+              if states.get("grand_challenges_canada") not in {"healthy", "empty"}:
+                  failures.append("GCC current status unverified")
               call = next((r for r in rows if "EU4H-2027-SANTE-01-PJ-06" in r["primary_url"]), None)
-              assert call, "HaDEA AI in primary care call missing"
-              assert (call.get("closing_at") == "2027-02-24T11:00:00Z" or
-                      (not call.get("closing_at") and call.get("closing_date_only") == "2027-02-24")), "incorrect HaDEA deadline"
+              print("HaDEA checked deadline:", (call.get("closing_at"), call.get("closing_date_only")) if call else "missing")
+              if not call or not (call.get("closing_at") == "2027-02-24T11:00:00Z" or
+                      (not call.get("closing_at") and call.get("closing_date_only") == "2027-02-24")):
+                  failures.append("HaDEA AI call missing or incorrect deadline")
+          if failures:
+              import asyncio
+              from observatory.sources.nhmrc_mrff import fetch_nhmrc_mrff
+              from observatory.sources.nihr_funding import NIHR_PDG_OCTOBER_2026, fetch_nihr_opportunity
+
+              async def probe(label, action):
+                  try:
+                      await action
+                  except Exception as exc:
+                      print(label, type(exc).__name__, str(exc).splitlines()[0][:250])
+
+              async def run_probes():
+                  await asyncio.gather(probe("NIHR canonical", fetch_nihr_opportunity(NIHR_PDG_OCTOBER_2026)),
+                                       probe("NHMRC calendar", fetch_nhmrc_mrff()))
+
+              asyncio.run(run_probes())
+              raise SystemExit("; ".join(failures))
           PY
