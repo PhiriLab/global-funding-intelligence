@@ -15,6 +15,7 @@ def main() -> None:
         fail("PAGE_URL or URL argument is required")
     base = raw_url.rstrip("/") + "/"
 
+    usage_posts: list[str] = []
     page_errors: list[str] = []
     console_errors: list[str] = []
 
@@ -24,14 +25,18 @@ def main() -> None:
         page = context.new_page()
 
         # Exercise the production browser path without adding synthetic analytics rows.
-        page.route("**/rest/v1/gfi_usage_events", lambda route: route.fulfill(status=201, body=""))
+        def intercept_usage(route):
+            if route.request.method == "POST":
+                usage_posts.append("POST")
+            route.fulfill(status=201, body="")
+        page.route("**/rest/v1/gfi_usage_events", intercept_usage)
         page.route("**/rest/v1/gfi_usefulness_pulse", lambda route: route.fulfill(status=201, body=""))
         page.route("**/rest/v1/gfi_application_journey_events", lambda route: route.fulfill(status=201, body=""))
 
         page.on("pageerror", lambda exc: page_errors.append(str(exc)))
         page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
 
-        response = page.goto(base, wait_until="domcontentloaded", timeout=30_000)
+        response = page.goto(base + "?gfi_telemetry=off", wait_until="domcontentloaded", timeout=30_000)
         if response is None or not response.ok:
             fail(f"live page failed to load: {getattr(response, 'status', None)}")
 
@@ -98,6 +103,8 @@ def main() -> None:
         if not href.startswith("http"):
             fail(f"primary-source link is invalid: {href!r}")
 
+        if usage_posts:
+            fail("opted-out browser attempted to send usage telemetry")
         if page_errors:
             fail(f"browser page errors: {page_errors}")
         if console_errors:

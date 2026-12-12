@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from enum import Enum
 from typing import Literal
 
@@ -67,6 +67,7 @@ class Opportunity(BaseModel):
     total_fund: float | None = None
     opening_at: datetime | None = None
     closing_at: datetime | None = None
+    closing_date_only: date | None = None  # EU calendar date; no verified cutoff time.
     deadlines: list[FundingDeadline] = Field(default_factory=list)
     rolling: bool = False
     trl_min: int | None = Field(default=None, ge=1, le=9)
@@ -97,6 +98,8 @@ class Opportunity(BaseModel):
     def validate_amounts_and_dates(self) -> "Opportunity":
         if self.min_award is not None and self.max_award is not None and self.min_award > self.max_award:
             raise ValueError("min_award cannot exceed max_award")
+        if self.closing_at is not None and self.closing_date_only is not None:
+            raise ValueError("cannot specify both an exact cutoff and a date-only deadline")
         if self.opening_at and self.closing_at and self.opening_at > self.closing_at:
             raise ValueError("opening_at cannot be after closing_at")
         if self.trl_min and self.trl_max and self.trl_min > self.trl_max:
