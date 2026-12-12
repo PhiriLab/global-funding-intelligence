@@ -130,7 +130,15 @@ async def fetch_grantconnect_mrff():
     rows = tuple(result for result in results if isinstance(result, Opportunity))
     errors = sum(isinstance(result, BaseException) for result in results)
     if results and errors == len(results):
-        raise RuntimeError("all official GrantConnect detail checks failed")
+        failures = []
+        for result in results:
+            if isinstance(result, httpx.HTTPStatusError):
+                failures.append(f"HTTP {result.response.status_code}")
+            elif isinstance(result, (httpx.RequestError, ValueError)):
+                failures.append(f"{type(result).__name__}: {str(result).partition(chr(10))[0][:140]}")
+            else:
+                failures.append(type(result).__name__)
+        raise RuntimeError("all official GrantConnect detail checks failed: " + "; ".join(dict.fromkeys(failures)))
     return rows, errors + limited_discovery + max(0, len(current) - len(cases))
 
 
