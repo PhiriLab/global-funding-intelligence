@@ -27,6 +27,13 @@ _ROUNDS = (
     ("Maternal and paternal mental health", "/funding-programmes/public-health-research", "2026-12-15", "2027-04-20"),
     ("Public Health Research Programme Rapid Funding Scheme",
      "/funding/public-health-research-programme-rapid-funding-scheme/20247", "2026-12-16", "2027-12-16"),
+    ("EME Programme Researcher-led", "/funding/eme-programme-researcher-led/2026533", "2026-11-26", "2027-03-24"),
+    ("NIHR James Lind Alliance Priority Setting Partnerships rolling funding opportunity (EME Programme)",
+     "/funding/nihr-james-lind-alliance-priority-setting-partnerships-rolling-funding-opportunity-eme-programme/2026534",
+     "2026-11-26", "2027-03-24"),
+    ("NIHR NICE Rolling funding opportunity (EME Programme)",
+     "/funding/nihr-nice-rolling-funding-opportunity-eme-programme/2026535", "2026-11-26", "2027-03-24"),
+
 )
 
 

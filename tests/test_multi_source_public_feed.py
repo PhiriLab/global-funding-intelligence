@@ -161,7 +161,7 @@ def test_nihr_snapshot_preserves_source_date_and_does_not_invent_eligibility(mon
     monkeypatch.setattr(multi, "fetch_nihr_brc_open_calls", unavailable_calendar)
     monkeypatch.setattr(multi, "verified_nihr_rounds", lambda now: verified_nihr_rounds(CHECKED_AT))
     result = asyncio.run(multi.collect_nihr())
-    assert result.accepted == 6
+    assert result.accepted == 9
     assert all(o.source_checked_at == CHECKED_AT and not o.eligible_countries for o in result.opportunities)
     assert any("selected calls only" in err for err in result.errors)
     health = multi.source_health_from_collection(result, checked_at=CHECKED_AT)
