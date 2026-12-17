@@ -146,3 +146,35 @@ def test_multi_source_feed_keeps_eu_when_optional_sources_fail(monkeypatch):
     assert results[4].source_id == "idrc"
     assert results[5].source_id == "grand_challenges_canada"
     assert results[6].source_id == "fogarty"
+
+
+def test_nihr_snapshot_preserves_source_date_and_does_not_invent_eligibility(monkeypatch):
+    from observatory.sources.nihr_verified_snapshot import CHECKED_AT, verified_nihr_rounds
+
+    async def unavailable(*args, **kwargs):
+        return SourceCollectionResult("nihr_funding", (), 0, 0, ("HTTP 403",))
+
+    async def unavailable_calendar():
+        raise RuntimeError("unavailable")
+
+    monkeypatch.setattr(multi, "_collect_html_source", unavailable)
+    monkeypatch.setattr(multi, "fetch_nihr_brc_open_calls", unavailable_calendar)
+    monkeypatch.setattr(multi, "verified_nihr_rounds", lambda now: verified_nihr_rounds(CHECKED_AT))
+    result = asyncio.run(multi.collect_nihr())
+    assert result.accepted == 6
+    assert all(o.source_checked_at == CHECKED_AT and not o.eligible_countries for o in result.opportunities)
+    assert any("selected calls only" in err for err in result.errors)
+    health = multi.source_health_from_collection(result, checked_at=CHECKED_AT)
+    assert health.health.value == "partial"
+
+
+def test_nihr_snapshot_local_times_and_recheck_expiry():
+    from observatory.sources.nihr_verified_snapshot import CHECKED_AT, RECHECK_BY, verified_nihr_rounds
+
+    rows = verified_nihr_rounds(CHECKED_AT)
+    hsdr = next(o for o in rows if o.primary_url.endswith("2026529"))
+    assert hsdr.opening_at.astimezone(timezone.utc).hour == 12
+    assert hsdr.closing_at.astimezone(timezone.utc).hour == 13
+    mental_health = next(o for o in rows if o.title == "Maternal and paternal mental health")
+    assert mental_health.closing_at.astimezone(timezone.utc).hour == 12
+    assert verified_nihr_rounds(RECHECK_BY) == ()
