@@ -144,6 +144,15 @@ def normalise_eu_record(record: dict[str, Any]) -> Opportunity:
     else:
         primary_url = f"{EU_PORTAL_BASE}/opportunities/topic-search"
         provenance += " Topic identifier was not in the expected format; linked to portal search rather than a derived deep link."
+    # EUCF round 8's official notice and EC ManagEnergy both specify 17:00
+    # Brussels time; this exact portal row exposes that wall clock as UTC.
+    # Scope the correction to this round, endpoint and known erroneous value.
+    if (identifier.upper() == "LIFE-2025-CET-EUCF"
+            and primary_url == f"{EU_PORTAL_BASE}/opportunities/competitive-calls-cs/48256791"
+            and closing_at == datetime(2026, 12, 21, 17, tzinfo=timezone.utc)):
+        closing_at = datetime(2026, 12, 21, 17, tzinfo=BRUSSELS).astimezone(timezone.utc)
+        provenance += (" EUCF round 8 cutoff corrected to the funder's published Brussels time: "
+                       "https://eucityfacility.eu/ongoing-call.")
     if ccm2_id:
         provenance += f" ccm2Id={ccm2_id}."
     return Opportunity(source_id="eu_funding_tenders", external_id=identifier, title=title, funder="European Commission", programme=str(programme) if programme is not None else None, primary_url=primary_url, status=status, funder_open_confirmed=status == OpportunityStatus.open and closing_date_only is not None, opening_at=opening_at, closing_at=closing_at, closing_date_only=closing_date_only, global_majority_access="unclear", source_checked_at=datetime.now(timezone.utc), provenance_note=provenance)

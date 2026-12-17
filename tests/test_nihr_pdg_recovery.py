@@ -58,6 +58,7 @@ def test_canonical_round_survives_discovery_failure_and_is_not_duplicated(monkey
     monkeypatch.setattr(feed, "discover_nihr_opportunities", discover)
     monkeypatch.setattr(feed, "fetch_nihr_opportunity", fetch)
     monkeypatch.setattr(feed, "fetch_nihr_brc_open_calls", empty_calendar)
+    monkeypatch.setattr(feed, "verified_nihr_rounds", lambda now: ())
     result = asyncio.run(feed.collect_nihr())
     assert visited == [URL]
     assert len(result.opportunities) == 1

@@ -21,6 +21,7 @@ from .sources.global_health_funders import (
     fetch_funder_index,
 )
 from .sources.nihr_funding import NIHR_PDG_OCTOBER_2026, PDG_BACKUP_PROVENANCE, discover_nihr_opportunities, fetch_nihr_brc_open_calls, fetch_nihr_opportunity, is_pdg_october_2026
+from .sources.nihr_verified_snapshot import CHECKED_AT, PROVENANCE, verified_nihr_rounds
 from .sources.ukri_funding import discover_ukri_opportunities, fetch_ukri_opportunity
 from .sources.wellcome_funding import discover_wellcome_opportunities, fetch_wellcome_deadlines, fetch_wellcome_opportunity, rolling_wellcome_opportunities
 
@@ -167,6 +168,7 @@ async def collect_nihr(*, limit: int = 20) -> SourceCollectionResult:
     if limit <= 0:
         return primary
     needs_calendar = bool(primary.errors or not primary.accepted)
+    national_index_unavailable = bool(primary.errors and not primary.discovered)
     if not any(is_pdg_october_2026(str(item.primary_url)) for item in primary.opportunities):
         async def pinned_round(_limit: int) -> tuple[str, ...]:
             return (NIHR_PDG_OCTOBER_2026,)
@@ -178,24 +180,41 @@ async def collect_nihr(*, limit: int = 20) -> SourceCollectionResult:
         )
     if not needs_calendar:
         return primary
+    errors = list(primary.errors)
     try:
         backup = await fetch_nihr_brc_open_calls()
     except Exception as exc:
-        return SourceCollectionResult(primary.source_id, primary.opportunities, primary.discovered,
-                                      primary.accepted, primary.errors + (f"NIHR centre calendar failed: {type(exc).__name__}",))
-    extra = tuple(to_opportunity(record).model_copy(update={
-        "provenance_note": "Current open status from the official NIHR Moorfields BRC calendar; dates checked against the linked national programme. Applicant routes remain unverified.",
-    }) for record in backup[:limit])
-    if not extra:
-        return primary
-    def is_duplicate(candidate, existing):
-        return (candidate.closing_at == existing.closing_at and any(
-            text in candidate.title.casefold() and text in existing.title.casefold()
-            for text in ("hta researcher-led", "research for patient benefit")))
-    extra = tuple(item for item in extra if not any(is_duplicate(item, other) for other in primary.opportunities))
-    combined = primary.opportunities + extra
-    return SourceCollectionResult(primary.source_id, combined, primary.discovered + len(backup), len(combined),
-                                  primary.errors + ("NIHR centre calendar covers selected programmes only.",))
+        backup = ()
+        errors.append(f"NIHR centre calendar failed: {type(exc).__name__}")
+    if backup:
+        errors.append("NIHR centre calendar covers selected programmes only.")
+    calendar_note = (
+        "Current open status from the official NIHR Moorfields BRC calendar; "
+        "dates checked against the linked national programme. Applicant routes remain unverified."
+    )
+    extra = [to_opportunity(record).model_copy(update={"provenance_note": calendar_note})
+             for record in backup]
+    if national_index_unavailable:
+        snapshot = verified_nihr_rounds(datetime.now(timezone.utc))
+        extra.extend(to_opportunity(record).model_copy(update={
+            "provenance_note": PROVENANCE, "source_checked_at": CHECKED_AT,
+        }) for record in snapshot)
+        if snapshot:
+            errors.append("NIHR official dated snapshot covers selected calls only.")
+
+    combined = list(primary.opportunities)
+    for item in extra[:limit]:
+        duplicate = any(
+            str(item.primary_url).rstrip("/") == str(other.primary_url).rstrip("/")
+            or (item.closing_at == other.closing_at and any(
+                text in item.title.casefold() and text in other.title.casefold()
+                for text in ("hta researcher-led", "research for patient benefit")))
+            for other in combined
+        )
+        if not duplicate:
+            combined.append(item)
+    return SourceCollectionResult(primary.source_id, tuple(combined), primary.discovered + len(extra),
+                                  len(combined), tuple(errors))
 
 
 async def collect_wellcome(*, limit: int = 20) -> SourceCollectionResult:
